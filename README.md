@@ -1,6 +1,6 @@
 # JUGNU (Junction Guided Neoantigen Uncoverer)
 
-<img width="3840" height="2160" alt="JUGNU_Pipeline_Vector_EnsDb_4K" src="https://github.com/user-attachments/assets/4cba9567-be0b-4e6d-90d9-8cb36fcdf5d3" />
+<img width="10888" height="6368" alt="jugnu_subway_workflow" src="https://github.com/user-attachments/assets/40cc12c1-3116-4232-9534-aaa960fe02c9" />
 
 ## Overview
 
