@@ -88,7 +88,7 @@ tpm.edit <- tibble(enst.1=sub("\\.[0-9]+$","",tpm$enst),
 # Remove NA sequences or any sequences that do not start with a start codon (M)
 
 aa_valid = aa %>% 
-  dplyr::select(junc.id, symbol, enst, enst.model, aa.change, aa.seq.wt, aa.seq.alt, ln.wt, ln.alt, ln.diff, fs, sc, type) %>%
+  dplyr::select(junc.id, symbol, enst, enst.model, aa.change, aa.seq.wt, aa.seq.alt, ln.wt, ln.alt, ln.diff, fs, sc, type) %>% 
   dplyr::filter(!is.na(aa.seq.wt) & !is.na(aa.seq.alt)) %>%              # Remove any sequences with NA in either the WT or Mut variants
   dplyr::filter(aa.seq.wt != aa.seq.alt) %>%                             # Ensure that the WT and Mut variants are not the same
   dplyr::filter(grepl("^M", aa.seq.wt) & grepl("^M", aa.seq.alt)) %>%    # Ensure that both AA sequences start with M
@@ -157,11 +157,13 @@ generate_nmers <- function(aa_i, aa_sequence, h) {
   seq_len <- nchar(aa_sequence)
   if (is.na(seq_len) || seq_len < h) return(NULL)
   starts <- 1:(seq_len - h + 1)
-  nmer_h    <- substring(aa_sequence, starts, starts + h - 1)
+  ends <- starts + h - 1L
+  nmer_h    <- substring(aa_sequence, starts, ends)
   flank_30n <- substring(aa_sequence, pmax(starts - 30, 1), starts - 1)
   flank_30c <- substring(aa_sequence, starts + h, pmin(starts + h + 29, seq_len))
   dt <- data.table(aa_i)[rep(1, length(nmer_h)), ]
-  dt[, `:=`(n_flank = flank_30n, n_mer = nmer_h, c_flank = flank_30c)]
+  dt[, `:=`(n_flank = flank_30n, n_mer = nmer_h, c_flank = flank_30c,
+           aa_start = starts, aa_end = ends)]
   dt
 }
 
@@ -182,7 +184,9 @@ for (type in c("alt", "wt")) {
     # Stack safely on the driver
     summary_nmer_h <- rbindlist(chunks, use.names = TRUE, fill = FALSE)
     if (!nrow(summary_nmer_h)) summary_nmer_h <- data.table(aa_valid.1[0, ])[, `:=`(
-      n_flank=character(), n_mer=character(), c_flank=character())]
+      n_flank=character(), n_mer=character(), c_flank=character(),
+      aa_start=integer(), aa_end=integer())]
+    if (type == "wt") summary_nmer_h[, c("aa_start", "aa_end") := NULL]
     # Ensure a data.frame/tibble for write_tsv
     summary_nmer_h <- as_tibble(summary_nmer_h)
     # Write exact filenames as in the original
