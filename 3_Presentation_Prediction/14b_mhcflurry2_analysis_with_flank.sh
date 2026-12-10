@@ -22,6 +22,11 @@ set -euo pipefail
 #    2. Presentation - integrates processing predictions with binding affinity predictions to 
 #       give a composite "presentation score".
 
+source "${WORKDIR}/settings.sh"
+source "${CONDA_INIT}"
+[[ -z "${MAMBA_MODULE}" ]] || module load "${MAMBA_MODULE}"
+[[ -z "${CUDA_MODULE}" ]] || module load "${CUDA_MODULE}"
+
 ################################################################
 # 0. (DISABLED) Install MHCFlurry environment and models
 #    Kept for future re-install; currently commented via here-doc
@@ -46,7 +51,7 @@ export MAMBA_NO_LOW_SPEED_LIMIT=1
 
 # Create base env with MHCflurry (no explicit CUDA here—handled by pip below)
 mamba create -n mhcflurry-env -c conda-forge -c bioconda -y python=3.10 mhcflurry=2.1.5
-conda activate mhcflurry-env
+conda activate "${MHCFLURRY_CONDA_ENV}"
 
 # Install TensorFlow with GPU support via pip (auto-resolves CUDA/cuDNN)
 pip install --upgrade pip
@@ -87,43 +92,41 @@ INSTALL_MHCFLURRY
 ################################################################
 
 conda deactivate || true
-conda activate mhcflurry-env
+conda activate "${MHCFLURRY_CONDA_ENV}"
 
-# Require OUTPUT_DIR (and thus STEP14_OUTPUT_DIR via config.sh) to be set
-: "${OUTPUT_DIR:?OUTPUT_DIR is not set. Please source config.sh before sbatch.}"
+# Require OUTPUT_DIR (and thus STEP14_OUTPUT_DIR via settings.sh) to be set
+: "${OUTPUT_DIR:?OUTPUT_DIR is not set. Please source settings.sh before sbatch.}"
 
-# Use OUTPUT_DIR for this step (equivalent to STEP14_OUTPUT_DIR from config.sh)
-STEP14_OUTPUT_DIR="${OUTPUT_DIR}"
+# Use OUTPUT_DIR for this step (equivalent to STEP14_OUTPUT_DIR from settings.sh)
+: "${STEP14_OUTPUT_DIR:?STEP14_OUTPUT_DIR is not set in settings.sh}"
 
 ################################################################
 # 2. Generate Predictions
 ################################################################
 
-# Hardcode the date matching your input CSVs (from R script)
-# If your R script writes *_optitype_samples.csv, adjust RUN_DATE or filenames accordingly.
-RUN_DATE="2026_1124"
+# Read fixed-name input CSVs created by step 14a.
 
 # Run MHCflurry predictions for each input CSV (no --alleles since CSV has 'allele' column)
 
 # 8 mers
 mhcflurry-predict \
-  "${STEP14_OUTPUT_DIR}/08mer_mhcflurry_input_${RUN_DATE}.csv" \
-  --out "${STEP14_OUTPUT_DIR}/08mers_flank_mhcflurry_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/08mer_mhcflurry_input.csv" \
+  --out "${STEP14_OUTPUT_DIR}/08mers_flank_mhcflurry.csv"
 
 # 9 mers
 mhcflurry-predict \
-  "${STEP14_OUTPUT_DIR}/09mer_mhcflurry_input_${RUN_DATE}.csv" \
-  --out "${STEP14_OUTPUT_DIR}/09mers_flank_mhcflurry_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/09mer_mhcflurry_input.csv" \
+  --out "${STEP14_OUTPUT_DIR}/09mers_flank_mhcflurry.csv"
 
 # 10 mers
 mhcflurry-predict \
-  "${STEP14_OUTPUT_DIR}/10mer_mhcflurry_input_${RUN_DATE}.csv" \
-  --out "${STEP14_OUTPUT_DIR}/10mers_flank_mhcflurry_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/10mer_mhcflurry_input.csv" \
+  --out "${STEP14_OUTPUT_DIR}/10mers_flank_mhcflurry.csv"
 
 # 11 mers
 mhcflurry-predict \
-  "${STEP14_OUTPUT_DIR}/11mer_mhcflurry_input_${RUN_DATE}.csv" \
-  --out "${STEP14_OUTPUT_DIR}/11mers_flank_mhcflurry_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/11mer_mhcflurry_input.csv" \
+  --out "${STEP14_OUTPUT_DIR}/11mers_flank_mhcflurry.csv"
 
 echo "MHCflurry predictions complete. Outputs saved in ${STEP14_OUTPUT_DIR}."
 
@@ -167,22 +170,22 @@ dedup_and_predict() {
 
 # 8 mers WT
 dedup_and_predict \
-  "${STEP14_OUTPUT_DIR}/08mer_mhcflurry_input_wt_${RUN_DATE}.csv" \
-  "${STEP14_OUTPUT_DIR}/08mers_flank_mhcflurry_wt_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/08mer_mhcflurry_input_wt.csv" \
+  "${STEP14_OUTPUT_DIR}/08mers_flank_mhcflurry_wt.csv"
 
 # 9 mers WT
 dedup_and_predict \
-  "${STEP14_OUTPUT_DIR}/09mer_mhcflurry_input_wt_${RUN_DATE}.csv" \
-  "${STEP14_OUTPUT_DIR}/09mers_flank_mhcflurry_wt_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/09mer_mhcflurry_input_wt.csv" \
+  "${STEP14_OUTPUT_DIR}/09mers_flank_mhcflurry_wt.csv"
 
 # 10 mers WT
 dedup_and_predict \
-  "${STEP14_OUTPUT_DIR}/10mer_mhcflurry_input_wt_${RUN_DATE}.csv" \
-  "${STEP14_OUTPUT_DIR}/10mers_flank_mhcflurry_wt_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/10mer_mhcflurry_input_wt.csv" \
+  "${STEP14_OUTPUT_DIR}/10mers_flank_mhcflurry_wt.csv"
 
 # 11 mers WT
 dedup_and_predict \
-  "${STEP14_OUTPUT_DIR}/11mer_mhcflurry_input_wt_${RUN_DATE}.csv" \
-  "${STEP14_OUTPUT_DIR}/11mers_flank_mhcflurry_wt_${RUN_DATE}.csv"
+  "${MHCFLURRY_INPUT_DIR}/11mer_mhcflurry_input_wt.csv" \
+  "${STEP14_OUTPUT_DIR}/11mers_flank_mhcflurry_wt.csv"
 
 echo "MHCflurry WT/self predictions complete. Outputs saved in ${STEP14_OUTPUT_DIR}."

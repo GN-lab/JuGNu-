@@ -10,9 +10,9 @@
 #   Plot 3: Bar chart -- peptide counts per concordance tier
 #
 # Input (Step 15a):
-#   alt_concordance_all_YYYYMMDD.tsv   -- clean ALT all tiers
-#   wt_concordance_all_YYYYMMDD.tsv    -- WT native all tiers
-#   cross_alg_all_nmers_YYYYMMDD.tsv   -- full join (for downstream)
+#   alt_concordance_all.tsv   -- clean ALT all tiers
+#   wt_concordance_all.tsv    -- WT native all tiers
+#   cross_alg_all_nmers.tsv   -- full join (for downstream)
 
 ###########################################################################
 #  Step 0: Packages and config
@@ -54,19 +54,9 @@ TIER_LABELS <- c(
 )
 
 ###########################################################################
-#  Step 1: Detect date from 15a output files
+#  Step 1: Read fixed-name 15a outputs
 ###########################################################################
 
-alt_scan <- list.files(directory_15,
-                        pattern = "^alt_concordance_all_[0-9]{8}\\.tsv$")
-if (length(alt_scan) == 0)
-  stop("[ERROR] No alt_concordance_all_YYYYMMDD.tsv in: ", directory_15,
-       "\n  Has Step 15a finished?")
-current_date <- sub("^alt_concordance_all_([0-9]{8})\\.tsv$", "\\1",
-                    alt_scan[which.max(
-                      file.info(file.path(directory_15, alt_scan))$mtime)])
-
-cat("[INFO] Detected 15a output date:", current_date, "\n")
 cat("[INFO] Reading files from:      ", directory_15, "\n")
 cat("[INFO] Writing figures to:      ", directory_figures, "\n")
 
@@ -75,10 +65,10 @@ cat("[INFO] Writing figures to:      ", directory_figures, "\n")
 ###########################################################################
 
 alt_all <- fread(file.path(directory_15,
-                            paste0("alt_concordance_all_", current_date, ".tsv")),
+                            "alt_concordance_all.tsv"),
                  na.strings = c("", "NA"), quote = "")
 wt_all  <- fread(file.path(directory_15,
-                            paste0("wt_concordance_all_", current_date, ".tsv")),
+                            "wt_concordance_all.tsv"),
                  na.strings = c("", "NA"), quote = "")
 
 cat(sprintf("[INFO] ALT all tiers rows: %d\n", nrow(alt_all)))
@@ -133,7 +123,7 @@ make_plots <- function(dt, label, prefix) {
                         "Tier1=", n1, "  Tier2=", n2, "  Tier3=", n3))
 
   f1 <- file.path(directory_figures,
-                  paste0(prefix, "_scatter_ELscore_vs_pres_", current_date, ".pdf"))
+                  paste0(prefix, "_scatter_ELscore_vs_pres.pdf"))
   ggsave(f1, plot = p1, width = 8, height = 7, limitsize = FALSE)
   cat(sprintf("[INFO] Saved: %s\n", f1))
 
@@ -180,7 +170,7 @@ make_plots <- function(dt, label, prefix) {
                         "Dashed lines = Tier 1 thresholds"))
 
   f2 <- file.path(directory_figures,
-                  paste0(prefix, "_scatter_ELrank_vs_affinity_", current_date, ".pdf"))
+                  paste0(prefix, "_scatter_ELrank_vs_affinity.pdf"))
   ggsave(f2, plot = p2, width = 8, height = 7, limitsize = FALSE)
   cat(sprintf("[INFO] Saved: %s\n", f2))
 
@@ -215,7 +205,7 @@ make_plots <- function(dt, label, prefix) {
          title = paste0(label, ": Peptides per concordance tier"))
 
   f3 <- file.path(directory_figures,
-                  paste0(prefix, "_barplot_tier_counts_", current_date, ".pdf"))
+                  paste0(prefix, "_barplot_tier_counts.pdf"))
   ggsave(f3, plot = p3, width = 8, height = 5, limitsize = FALSE)
   cat(sprintf("[INFO] Saved: %s\n", f3))
 }
@@ -235,7 +225,7 @@ make_plots(wt_all, "WT native immunopeptidome", "wt")
 ###########################################################################
 
 setwd(directory_15)
-out_file <- paste0("cross_analysis_summary_nmp_mf_", current_date, ".tsv")
+out_file <- "cross_analysis_summary_nmp_mf.tsv"
 fwrite(alt_all, out_file, sep = "\t", na = "NA", quote = FALSE)
 cat(sprintf("\n[INFO] Cross-analysis summary written: %s\n", out_file))
 

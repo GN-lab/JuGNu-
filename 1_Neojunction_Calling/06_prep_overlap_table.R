@@ -19,15 +19,14 @@ library(data.table)
 
 # Establish Directories ---------------------------------------------------
 
-input_dir <- Sys.getenv("INPUT_DIR")
-directory_samples <- Sys.getenv("STAR_SJ_DIR")  # Single directory for Hartwig SJ files
+directory_samples <- Sys.getenv("STAR_SJ_DIR")
 
-directory_06 <- Sys.getenv("OUTPUT_DIR")  # For outputs
+directory_06 <- Sys.getenv("STEP06_OUTPUT_DIR")  # For outputs
 
 # Load Files --------------------------------------------------------------
 # From Step 4: SJ ID's (Annotated) – dynamic filename, load from output_dir based on ls
-current_date <- format(Sys.Date(), "%Y%m%d")
-filename_sj.annot <- paste0("SJ_List_Filtered_by_GTF_ProteinCoding_ExpressedTranscripts_", current_date, ".tsv")
+
+filename_sj.annot <- "SJ_List_Filtered_by_GTF_ProteinCoding_ExpressedTranscripts.tsv"
 full_path_annot <- file.path(directory_06, filename_sj.annot)  # Use output_dir
 if (!file.exists(full_path_annot)) {
   stop("[ERROR] File does not exist: ", full_path_annot, ". Check output_dir and if Step 4 ran successfully.")
@@ -35,7 +34,7 @@ if (!file.exists(full_path_annot)) {
 dataframe_sj.annot <- fread(full_path_annot, colClasses = list(character = "chr"))
 
 # From Step 5b: SJ (Non-Annotated with Read Count > 10, PSR > 10, and Protein Coding) – dynamic, load from output_dir
-filename_sj.nonannot <- paste0("SJ_List_NonAnnotated_Candidates_Protein_Coding_", current_date, ".tsv")
+filename_sj.nonannot <- "SJ_List_NonAnnotated_Candidates_Protein_Coding.tsv"
 full_path_nonannot <- file.path(directory_06, filename_sj.nonannot)  # Use output_dir
 if (!file.exists(full_path_nonannot)) {
   stop("[ERROR] File does not exist: ", full_path_nonannot, ". Check output_dir and if Step 5b ran successfully.")
@@ -122,8 +121,14 @@ dataframe_sj.count <- tibble(junc.id = junc.ids) %>%
 dim(dataframe_sj.count) %>% print()
 
 # 2. Bind the ordered list of junctions to the sj.out.tab files
-setwd(directory_samples)
-list_rnaseq.files <- list.files(pattern = "SJ.out.tab$")  # Assuming files end with SJ.out.tab
+selected_samples <- sort(trimws(readLines(Sys.getenv("SELECTED_SAMPLES_TXT"))))
+if (!length(selected_samples) || any(!nzchar(selected_samples)) || anyDuplicated(selected_samples)) {
+  stop("Step 01 did not produce a nonempty, unique list of selected sample IDs")
+}
+list_rnaseq.files <- file.path(directory_samples, paste0(selected_samples, ".SJ.out.tab"))
+missing <- list_rnaseq.files[!file.exists(list_rnaseq.files)]
+if (length(missing)) stop("Missing STAR junction files for selected samples: ", paste(missing, collapse = ", "))
+message("[INFO] Counting junctions for ", length(selected_samples), " samples selected by Step 01")
 
 start.time <- proc.time()
 
@@ -142,7 +147,7 @@ for (j in 1:length(list_rnaseq.files)) {
   dataframe_sj.count <- left_join(dataframe_sj.count, append_i, by = "junc.id") %>% 
     mutate(n.uniq.map = ifelse(is.na(n.uniq.map), 0, n.uniq.map))
   
-  colnames(dataframe_sj.count)[ncol(dataframe_sj.count)] <- gsub("SJ.out.tab", "", filename_j)  # Use full sample name
+  colnames(dataframe_sj.count)[ncol(dataframe_sj.count)] <- paste0(selected_samples[j], ".")
   
   # Status Bar
   message("[PROGRESS] Step 2: ", round(((ncol(dataframe_sj.count) - 1) / length(list_rnaseq.files)) * 100, 2), "%")
@@ -195,10 +200,10 @@ dataframe_sj.count.retain <- dataframe_sj.count %>%
 #  Step 4: Export Files ---------------------------------------------------
 ###########################################################################
 
-filename_output.overlap.table <- paste0("SJ_Overlap_Table_", current_date, ".tsv")
+filename_output.overlap.table <- "SJ_Overlap_Table.tsv"
 full_path_overlap <- file.path(directory_06, filename_output.overlap.table)
 write_tsv(dataframe_overlap.table, full_path_overlap, na = "NA", col_names = TRUE, quote_escape = "double")
 
-filename_output.retain <- paste0("SJ_Count_Table_SJ.out.tab_Retained_", current_date, ".tsv")
+filename_output.retain <- "SJ_Count_Table_SJ.out.tab_Retained.tsv"
 full_path_retain <- file.path(directory_06, filename_output.retain)
 write_tsv(dataframe_sj.count.retain, full_path_retain, na = "NA", col_names = TRUE, quote_escape = "double")

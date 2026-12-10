@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
-# Title: "Step 03: TPM Expression Filtering ── SSNIP (Hartwig Edition) ───────────────────────────
+# Title: "Step 03: TPM Expression Filtering ── SSNIP (JuGNu) ───────────────────────────
 # September 24, 2025 | Gaurav Raichand | The Insitute of Cancer Research
-# Edits: Removed log2 TPM conversion (Hartwig Salmon outputs are direct TPM), integrated config env vars,
-#        dynamic filenames/dates, flexible full sample ID matching, generalized to 'all' group,
+# Edits: Removed log2 TPM conversion (cohort Salmon outputs are direct TPM), integrated config env vars,
+#        configured paths and fixed filenames, flexible full sample ID matching, generalized to 'all' group,
 #        added logging/checks for mismatches and NA handling.
 
 
@@ -15,21 +15,21 @@ suppressPackageStartupMessages({
 
 # Step 0: Load data from config paths
 input_dir <- Sys.getenv("INPUT_DIR")
-output_dir <- Sys.getenv("OUTPUT_DIR")
+output_dir <- Sys.getenv("STEP03_OUTPUT_DIR")
 
 
 # Input filenames (use env vars or dynamic from prior steps)
 tpm_file <- Sys.getenv("TPM_FILE")  # e.g., transcript_tpm_matrix.tsv from Salmon
 purity_thresh <- as.numeric(Sys.getenv("MIN_PURITY", unset = "0.60"))
-purity_file <- file.path(output_dir, sprintf("Patient_List_Post_TumorPurity_Filter_%.2f.txt", purity_thresh))  # From Step 01
-gtf_coding_file <- file.path(output_dir, paste0("GTF_Protein_Coding_Genes_", format(Sys.Date(), "%Y%m%d"), ".txt"))  # From Step 02
+purity_file <- file.path(output_dir, "Selected_Samples.tsv")  # From Step 01
+gtf_coding_file <- file.path(output_dir, "GTF_Protein_Coding_Genes.txt")  # From Step 02
 
 
 message("[INFO] Loading TPM matrix: ", tpm_file)
 dataframe_tpm <- as_tibble(data.table::fread(tpm_file))
 
 
-message("[INFO] Loading purity-filtered samples: ", purity_file)
+message("[INFO] Loading selected samples: ", purity_file)
 dataframe_purity <- as_tibble(data.table::fread(purity_file)) %>% rename(case = sample_id)  # Standardize to 'case'
 
 
@@ -40,7 +40,7 @@ dataframe_gtf <- as_tibble(data.table::fread(gtf_coding_file))
 # Validation: Check for sample mismatches (use full IDs, no truncation)
 shared_samples <- intersect(colnames(dataframe_tpm)[-c(1:2)], dataframe_purity$case)  # Exclude tx/gene_id columns
 if (length(shared_samples) == 0) {
-  stop("[ERROR] No matching samples between TPM matrix and purity file. Check ID formats (e.g., Hartwig full strings).")
+  stop("[ERROR] No matching samples between TPM matrix and purity file. Check ID formats (e.g., cohort full strings).")
 }
 message("[INFO] Found ", length(shared_samples), " matching samples out of ", nrow(dataframe_purity), " purity-filtered.")
 
@@ -66,10 +66,9 @@ thresh <- as.numeric(Sys.getenv("MIN_TPM", unset = "10"))
 message("[INFO] Applying median TPM threshold ≥ ", thresh)
 
 
-# Define subgroups (generalized; default to 'all' – add Hartwig-specific if purity has metadata)
+# Define subgroups (generalized; default to 'all' – add cohort-specific if purity has metadata)
 case_groups <- list(
   all = dataframe_purity$case
-  # Example: Add if needed, e.g., UCEC = dataframe_purity$case[dataframe_purity$cohort == "UCEC"]
 )
 
 
@@ -125,13 +124,13 @@ gtf_passed <- dataframe_gtf %>%
 
 # Step 4: Output
 setwd(output_dir)
-current_date <- format(Sys.Date(), "%Y%m%d")
 
 
-write_tsv(dataframe_tpm_final, paste0("TPM_Filter", thresh, "_ProteinCodingTx_", current_date, ".tsv"))
-write_tsv(summary_raw, paste0("TPM_Summary_Table_Complete_", current_date, ".tsv"))
-write_tsv(summary_passed, paste0("TPM_Summary_Table_Filter", thresh, "_", current_date, ".tsv"))
-write_tsv(gtf_passed, paste0("GTF_ProteinCoding_Filter", thresh, "_", current_date, ".tsv"))
+
+write_tsv(dataframe_tpm_final, paste0("TPM_Filter", thresh, "_ProteinCodingTx.tsv"))
+write_tsv(summary_raw, "TPM_Summary_Table_Complete.tsv")
+write_tsv(summary_passed, paste0("TPM_Summary_Table_Filter", thresh, ".tsv"))
+write_tsv(gtf_passed, paste0("GTF_ProteinCoding_Filter", thresh, ".tsv"))
 
 
-message("[INFO] Outputs written with threshold ", thresh, " and date ", current_date, ".")
+message("[INFO] Outputs written with threshold ", thresh, " and date .")

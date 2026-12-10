@@ -19,8 +19,8 @@ set -euo pipefail
 # Runs in BA+EL mode for 8-11mers across all patient-specific HLA alleles.
 # Replaces HLAthena in the JUGNU pipeline.
 #
-# All paths come from config.sh -- no hardcoded values in this script.
-# Required config.sh variables (add these if not already present):
+# All paths come from settings.sh -- no hardcoded values in this script.
+# Required settings.sh variables (add these if not already present):
 #   NETMHCPAN_INSTALL_DIR  -- where to install/find NetMHCpan binary
 #   NETMHCPAN_TAR          -- path to netMHCpan-4.1b.Linux.tar
 #
@@ -32,17 +32,16 @@ set -euo pipefail
 #  Load config ------------------------------------------------------------
 ###########################################################################
 
-source "${WORKDIR}/config.sh"
+source "${WORKDIR}/settings.sh"
 
 # Validate required config variables
-: "${OUTPUT_DIR:?OUTPUT_DIR not set -- source config.sh first}"
-: "${OPTITYPE_OUTPUT_DIR:?OPTITYPE_OUTPUT_DIR not set in config.sh}"
-: "${NETMHCPAN_BIN:?NETMHCPAN_BIN not set in config.sh}"
+: "${OUTPUT_DIR:?OUTPUT_DIR not set -- source settings.sh first}"
+: "${OPTITYPE_OUTPUT_DIR:?OPTITYPE_OUTPUT_DIR not set in settings.sh}"
+: "${NETMHCPAN_BIN:?NETMHCPAN_BIN not set in settings.sh}"
 
-RUN_DATE=$(date +%Y_%m%d)
 
 echo "[CONFIG] WORKDIR:             ${WORKDIR}"
-echo "[CONFIG] OUTPUT_DIR:          ${OUTPUT_DIR}"
+echo "[CONFIG] OUTPUT_DIR:          ${STEP13_OUTPUT_DIR}"
 echo "[CONFIG] OPTITYPE_OUTPUT_DIR: ${OPTITYPE_OUTPUT_DIR}"
 echo "[CONFIG] NETMHCPAN_BIN:       ${NETMHCPAN_BIN}"
 
@@ -61,7 +60,7 @@ echo "[CONFIG] NETMHCPAN_BIN:       ${NETMHCPAN_BIN}"
 #        c=c.replace('setenv\tNMHOME\t/tools/src/netMHCpan-4.2',
 #                    'setenv NMHOME /your/install/path/netMHCpan-4.2')
 #        open('netMHCpan-4.2/netMHCpan','w').write(c)"
-#   4. Set NETMHCPAN_BIN in config.sh
+#   4. Set NETMHCPAN_BIN in settings.sh
 
 if [[ ! -x "${NETMHCPAN_BIN}" ]]; then
     echo "[ERROR] NetMHCpan binary not found or not executable: ${NETMHCPAN_BIN}"
@@ -83,30 +82,29 @@ echo "[INFO] NetMHCpan validated successfully: ${NETMHCPAN_BIN}"
 ###########################################################################
 #  Step 1: Build HLA allele list from OptiType output --------------------
 ###########################################################################
-# Reads all OptiType *_result.tsv files from OPTITYPE_OUTPUT_DIR
+# Reads OptiType results only for the samples retained by step 01
 # Converts A*02:01 format -> HLA-A02:01 (NetMHCpan format)
 
-ALLELE_FILE="${TMPDIR}/netmhcpan_alleles_${RUN_DATE}.txt"
+ALLELE_FILE="${TMPDIR}/netmhcpan_alleles.txt"
 
 python3 - <<PYEOF
-import os, glob, re
+import csv, os, re
 
 optitype_dir = "${OPTITYPE_OUTPUT_DIR}"
-outfile      = "${ALLELE_FILE}"
-
+outfile = "${ALLELE_FILE}"
+with open("${SELECTED_SAMPLES_TXT}") as handle:
+    samples = [line.strip() for line in handle if line.strip()]
 alleles = set()
-for f in glob.glob(os.path.join(optitype_dir, "**", "*_result.tsv"), recursive=True):
-    with open(f) as fh:
-        for line in fh:
-            if line.startswith("#") or not line.strip():
-                continue
-            parts = line.strip().split("\t")
-            for col in parts[1:7]:   # A1, A2, B1, B2, C1, C2
-                col = col.strip()
-                if re.match(r"[ABC]\*\d+:\d+", col):
-                    locus  = col[0]
-                    fields = col[2:]  # strip "A*" prefix
-                    alleles.add(f"HLA-{locus}{fields}")
+for sample in samples:
+    path = os.path.join(optitype_dir, sample, sample + "_result.tsv")
+    with open(path) as handle:
+        for row in csv.DictReader(handle, delimiter="\t"):
+            for key in ("A1", "A2", "B1", "B2", "C1", "C2"):
+                value = row.get(key, "").strip()
+                if re.fullmatch(r"[ABC]\*\d+:\d+", value):
+                    alleles.add(f"HLA-{value[0]}{value[2:]}")
+if not alleles:
+    raise SystemExit("No HLA alleles found for the selected samples")
 
 with open(outfile, "w") as out:
     for a in sorted(alleles):
@@ -123,8 +121,8 @@ echo "[INFO] ${N_ALLELES} unique HLA alleles loaded"
 #  Step 2: Run NetMHCpan predictions (8-11mers) --------------------------
 ###########################################################################
 # Input:  hlathenalist_msic_0Xmers.tsv from Step 12 (n_mer column)
-# Output: netmhcpan_0Xmer_YYYY_MMDD.txt (raw)
-#         netmhcpan_0Xmer_YYYY_MMDD.tsv (parsed, for downstream R scripts)
+# Output: netmhcpan_0Xmer.txt (raw)
+#         netmhcpan_0Xmer.tsv (parsed, for downstream R scripts)
 
 run_netmhcpan() {
     local LENGTH=$1
@@ -133,15 +131,15 @@ run_netmhcpan() {
     LENPAD=$(printf "%02d" "${LENGTH}")
 
     if [[ "${TYPE}" == "wt" ]]; then
-        local INPUT_TSV="${OUTPUT_DIR}/2023_0812_hlathenalist_msic_${LENPAD}mers_wt.tsv"
+        local INPUT_TSV="${WT_NATIVE_PEPTIDE_DIR}/hlathenalist_msic_${LENPAD}mers_wt.tsv"
         local INPUT_PEP="${TMPDIR}/netmhcpan_${LENPAD}mer_wt_peptides.pep"
-        local OUT_RAW="${OUTPUT_DIR}/netmhcpan_${LENPAD}mer_wt_${RUN_DATE}.txt"
-        local OUT_TSV="${OUTPUT_DIR}/netmhcpan_${LENPAD}mer_wt_${RUN_DATE}.tsv"
+        local OUT_RAW="${STEP13_OUTPUT_DIR}/netmhcpan_${LENPAD}mer_wt.txt"
+        local OUT_TSV="${STEP13_OUTPUT_DIR}/netmhcpan_${LENPAD}mer_wt.tsv"
     else
-        local INPUT_TSV="${OUTPUT_DIR}/2023_0812_hlathenalist_msic_${LENPAD}mers.tsv"
+        local INPUT_TSV="${BINDING_INPUT_DIR}/hlathenalist_msic_${LENPAD}mers.tsv"
         local INPUT_PEP="${TMPDIR}/netmhcpan_${LENPAD}mer_peptides.pep"
-        local OUT_RAW="${OUTPUT_DIR}/netmhcpan_${LENPAD}mer_${RUN_DATE}.txt"
-        local OUT_TSV="${OUTPUT_DIR}/netmhcpan_${LENPAD}mer_${RUN_DATE}.tsv"
+        local OUT_RAW="${STEP13_OUTPUT_DIR}/netmhcpan_${LENPAD}mer.txt"
+        local OUT_TSV="${STEP13_OUTPUT_DIR}/netmhcpan_${LENPAD}mer.tsv"
     fi
 
     if [[ ! -f "${INPUT_TSV}" ]] || [[ ! -s "${INPUT_TSV}" ]]; then
@@ -150,11 +148,23 @@ run_netmhcpan() {
     fi
 
     # ------------------------------------------------------------------
-    # Skip NetMHCpan run if raw .txt already exists (e.g. previous run).
-    # Always regenerate the .tsv from the .txt so the parser fix applies.
-    # ------------------------------------------------------------------
-    if [[ -f "${OUT_RAW}" ]] && [[ -s "${OUT_RAW}" ]]; then
-        echo "[INFO] ${TYPE} ${LENPAD}mer: raw .txt already exists -- skipping NetMHCpan run"
+    # Reuse raw predictions only for identical input, alleles and binary.
+    # Adding IR peptides must invalidate an existing NJ-only raw result.
+    local CACHE_FILE="${OUT_RAW}.inputs.sha256"
+    local CACHE_KEY
+    CACHE_KEY=$(python3 - "${INPUT_TSV}" "${NETMHCPAN_BIN}" "${ALLELE_LIST}" "${LENGTH}" <<'CACHE_PY'
+import hashlib,sys
+h=hashlib.sha256()
+for path in sys.argv[1:3]:
+    with open(path,'rb') as stream:
+        for block in iter(lambda:stream.read(1048576),b''): h.update(block)
+    h.update(b'\0')
+for value in sys.argv[3:]: h.update(value.encode()+b'\0')
+print(h.hexdigest())
+CACHE_PY
+)
+    if [[ -s "${OUT_RAW}" && -f "${CACHE_FILE}" && "$(cat "${CACHE_FILE}")" == "${CACHE_KEY}" ]]; then
+        echo "[INFO] ${TYPE} ${LENPAD}mer: matching input/alleles/binary -- reusing raw predictions"
         echo "[INFO]   -> ${OUT_RAW}"
     else
         awk -F'\t' 'NR>1 && $1!="" {print $1}' "${INPUT_TSV}" | sort -u > "${INPUT_PEP}"
@@ -163,9 +173,9 @@ run_netmhcpan() {
         echo "[INFO] ${TYPE} ${LENPAD}mers: ${N_PEPS} unique peptides"
 
         if [[ ${N_PEPS} -eq 0 ]]; then
-            echo "[WARN] No peptides for ${TYPE} ${LENPAD}mers -- skipping"
-            return
-        fi
+            echo "[INFO] No peptides for ${TYPE} ${LENPAD}mers -- writing empty predictions"
+            > "${OUT_RAW}"
+        else
 
         # NetMHCpan -a flag has a 1024 char limit -- split alleles into batches of 20
         echo "[INFO] Running NetMHCpan ${TYPE} ${LENPAD}mers (batched alleles)..."
@@ -191,6 +201,8 @@ run_netmhcpan() {
                 >> "${OUT_RAW}"
         done
 
+        fi  # nonempty peptide input
+        printf '%s\n' "${CACHE_KEY}" > "${CACHE_FILE}"
         echo "[INFO] ${TYPE} ${LENPAD}mer raw output: ${OUT_RAW}"
     fi
 
@@ -274,7 +286,7 @@ echo "=== NetMHCpan predictions complete ==="
 echo "ALT (cancer-specific):"
 for LEN in 8 9 10 11; do
     LENPAD=$(printf "%02d" "${LEN}")
-    TSV="${OUTPUT_DIR}/netmhcpan_${LENPAD}mer_${RUN_DATE}.tsv"
+    TSV="${STEP13_OUTPUT_DIR}/netmhcpan_${LENPAD}mer.tsv"
     if [[ -f "${TSV}" ]]; then
         ROWS=$(wc -l < "${TSV}")
         echo "  ${LENPAD}mer: ${ROWS} rows -> ${TSV}"
@@ -285,7 +297,7 @@ done
 echo "WT (native self-peptides):"
 for LEN in 8 9 10 11; do
     LENPAD=$(printf "%02d" "${LEN}")
-    TSV="${OUTPUT_DIR}/netmhcpan_${LENPAD}mer_wt_${RUN_DATE}.tsv"
+    TSV="${STEP13_OUTPUT_DIR}/netmhcpan_${LENPAD}mer_wt.tsv"
     if [[ -f "${TSV}" ]]; then
         ROWS=$(wc -l < "${TSV}")
         echo "  ${LENPAD}mer: ${ROWS} rows -> ${TSV}"

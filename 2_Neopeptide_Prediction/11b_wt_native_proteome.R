@@ -23,15 +23,15 @@
 #          This IS the "union of patient-specific WT" you wanted: each
 #          transcript enters the pool only because some patient's own
 #          expression justified it, and the final n-mer set is the union
-#          across the whole 307-sample cohort.
+#          across the whole cohort.
 #
 #          Output files are written with EXACTLY the same filenames that
 #          Steps 13a and 14a expect -- so nothing downstream needs to change:
 #
-#            2023_0812_hlathenalist_msic_08mers_wt.tsv   (-> 13a NetMHCpan)
-#            2023_0812_hlathenalist_msic_09mers_wt.tsv
-#            2023_0812_hlathenalist_msic_10mers_wt.tsv
-#            2023_0812_hlathenalist_msic_11mers_wt.tsv
+#            hlathenalist_msic_08mers_wt.tsv   (-> 13a NetMHCpan)
+#            hlathenalist_msic_09mers_wt.tsv
+#            hlathenalist_msic_10mers_wt.tsv
+#            hlathenalist_msic_11mers_wt.tsv
 #
 #          This script runs AFTER Step 03 and BEFORE Step 13a.
 #
@@ -63,7 +63,7 @@ start_time <- proc.time()
 # 1. Paths / config
 ###########################################################################
 
-output_dir <- Sys.getenv("OUTPUT_DIR")
+output_dir <- Sys.getenv("WT_NATIVE_PEPTIDE_DIR")
 if (output_dir == "") stop("[ERROR] OUTPUT_DIR is not set. Source config.sh first.")
 
 min_tpm <- as.numeric(Sys.getenv("MIN_TPM", unset = "10"))
@@ -80,8 +80,8 @@ cat("[CONFIG] Cores to use: ", num_cores, "\n\n")
 #    patient-expressed transcripts (ANY patient's own TPM >= min_tpm)
 ###########################################################################
 
-setwd(output_dir)
-tpm_pattern <- "^TPM_Filter[0-9]+_ProteinCodingTx_[0-9]{8}\\.tsv$"
+setwd(Sys.getenv("STEP03_OUTPUT_DIR"))
+tpm_pattern <- "^TPM_Filter[0-9]+_ProteinCodingTx\\.tsv$"
 tpm_files   <- list.files(pattern = tpm_pattern)
 if (length(tpm_files) == 0) {
   stop("[ERROR] No file matching '", tpm_pattern, "' found in ", output_dir,
@@ -227,7 +227,7 @@ for (idx in seq_along(mer_lengths)) {
 
   out_dt   <- dt_h[, .(n_mer, ctex_up, ctex_dn, TPM)]
   out_file <- file.path(output_dir,
-                        paste0("2023_0812_hlathenalist_msic_", lenpad, "mers_wt.tsv"))
+                        paste0("hlathenalist_msic_", lenpad, "mers_wt.tsv"))
 
   fwrite(out_dt, out_file, sep = "\t", na = "NA",
          col.names = TRUE, quote = FALSE)

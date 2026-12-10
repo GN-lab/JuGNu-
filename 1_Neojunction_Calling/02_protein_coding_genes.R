@@ -1,9 +1,9 @@
 #!/usr/bin/env Rscript
-# Title: "Step 02: Protein-Coding Transcript Extraction ── SSNIP (Hartwig Edition) ───────────────────────────
+# Title: "Step 02: Protein-Coding Transcript Extraction ── SSNIP (JuGNu) ───────────────────────────
 # September 24, 2025 | Gaurav Raichand | The Insitute of Cancer Research
 # Edits: Added flexible mitochondrial chromosome filtering (e.g., 'MT' or 'chrM'),
-#        dynamic output filename with current date, logging for filtered counts,
-#        and basic GTF validation for Hartwig compatibility.
+#        fixed output filename, logging for filtered counts,
+#        and basic GTF validation for cohort compatibility.
 
 suppressPackageStartupMessages({
   library(tidyverse)    # For data manipulation
@@ -22,7 +22,7 @@ data_gtf <- as_tibble(data.table::fread(filename_gtf, sep = "\t", header = FALSE
 
 # Basic validation: Ensure at least 9 columns (standard GTF format)
 if (ncol(data_gtf) < 9) {
-  stop("[ERROR] GTF file must have at least 9 columns. Check your Hartwig-compatible GTF.")
+  stop("[ERROR] GTF file must have at least 9 columns. Check your cohort-compatible GTF.")
 }
 
 # Step 1: Rename columns
@@ -51,12 +51,12 @@ prot_coding <- prot_coding %>%
   )
 
 # Step 4: Output to config-defined directory
-output_dir <- Sys.getenv("OUTPUT_DIR")
+output_dir <- Sys.getenv("STEP02_OUTPUT_DIR")
 setwd(output_dir)
 
-# Dynamic filename with current date (for version tracking in Hartwig runs)
-current_date <- format(Sys.Date(), "%Y%m%d")  # New: Uses today's date (e.g., 20250924)
-filename_output <- paste0("GTF_Protein_Coding_Genes_", current_date, ".txt")
+# Fixed output filename (in the configured results directory)
+
+filename_output <- "GTF_Protein_Coding_Genes.txt"
 write.table(prot_coding, filename_output, col.names = TRUE, row.names = FALSE, sep = "\t", quote = FALSE)
 
 message("[INFO] Written: ", filename_output)

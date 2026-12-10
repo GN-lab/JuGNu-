@@ -7,7 +7,7 @@
 #          by n-mer length) and pie charts (allele / length breakdown) for
 #          the top 10 percentile of binders.
 #
-# Input:   netmhcpan_XXmer_selected_alleles_YYYYMMDD.tsv  (from Step 13b)
+# Input:   netmhcpan_XXmer_selected_alleles.tsv  (from Step 13b)
 # Output:  PDF figures in STEP13_FIGURES_DIR
 #
 # X-axis:  netmhcpan_EL_rank  (lower = better presentation; inverted so
@@ -41,24 +41,12 @@ cat("[INFO] Writing figures to:    ", directory_figures, "\n")
 
 dir.create(directory_figures, showWarnings = FALSE, recursive = TRUE)
 
-# Detect out_date from the most recently written 13b selected-allele file.
-# Avoids mismatch when 13c runs on a different day from 13b.
-sb_files <- list.files(directory_13, pattern = "^netmhcpan_09mer_selected_alleles_[0-9]{8}\\.tsv$")
-if (length(sb_files) == 0) {
-  stop("[ERROR] No netmhcpan_09mer_selected_alleles_YYYYMMDD.tsv found in: ", directory_13,
-       "\n  Has Step 13b finished running?")
-}
-sb_mtimes <- file.info(file.path(directory_13, sb_files))$mtime
-out_date  <- sub("^netmhcpan_09mer_selected_alleles_([0-9]{8})\\.tsv$", "\\1",
-                 sb_files[which.max(sb_mtimes)])
-cat("[INFO] Detected 13b out_date:", out_date, "\n")
-
 ###########################################################################
 #  Step 1: Load selected-allele files from 13b ----------------------------
 ###########################################################################
 
 load_nmer <- function(len) {
-  f <- file.path(directory_13, paste0("netmhcpan_", len, "mer_selected_alleles_", out_date, ".tsv"))
+  f <- file.path(directory_13, paste0("netmhcpan_", len, "mer_selected_alleles.tsv"))
   if (!file.exists(f)) {
     warning("[WARN] File not found: ", f)
     return(data.table())
@@ -146,7 +134,7 @@ for (len in c("08", "09", "10", "11")) {
   cmap  <- allele_colour_map(dt_i$allele)
   n     <- nrow(dt_i)
   title <- paste0(len, "-mers | SB candidates (n=", n, ")")
-  fname <- paste0("histogram_all_", len, "mer_n", n, "_", out_date, ".pdf")
+  fname <- paste0("histogram_all_", len, "mer_n", n, ".pdf")
   plot_hist(dt_i, title, fname, "allele", cmap, "HLA allele")
 }
 
@@ -154,7 +142,7 @@ for (len in c("08", "09", "10", "11")) {
 if (nrow(nmer_all) > 0) {
   n     <- nrow(nmer_all)
   title <- paste0("All n-mers | SB candidates (n=", n, ")")
-  fname <- paste0("histogram_all_nmers_n", n, "_", out_date, ".pdf")
+  fname <- paste0("histogram_all_nmers_n", n, ".pdf")
   plot_hist(nmer_all, title, fname, "len_label", LEN_COLOURS, "n-mer length")
 }
 
@@ -186,7 +174,7 @@ for (len in c("08", "09", "10", "11")) {
   cmap  <- allele_colour_map(dt_i$allele)
   n     <- nrow(dt_i)
   title <- paste0(len, "-mers | Top 10 Percentile (n=", n, ")")
-  fname <- paste0("histogram_top10pct_", len, "mer_", out_date, ".pdf")
+  fname <- paste0("histogram_top10pct_", len, "mer.pdf")
   plot_hist(dt_i, title, fname, "allele", cmap, "HLA allele")
 }
 
@@ -194,7 +182,7 @@ for (len in c("08", "09", "10", "11")) {
 if (nrow(top_all) > 0) {
   n     <- nrow(top_all)
   title <- paste0("All n-mers | Top 10 Percentile (n=", n, ")")
-  fname <- paste0("histogram_top10pct_all_nmers_len_", out_date, ".pdf")
+  fname <- "histogram_top10pct_all_nmers_len.pdf"
   plot_hist(top_all, title, fname, "len_label", LEN_COLOURS, "n-mer length")
 }
 
@@ -203,7 +191,7 @@ if (nrow(top_all) > 0) {
   cmap  <- allele_colour_map(top_all$allele)
   n     <- nrow(top_all)
   title <- paste0("All n-mers | Top 10 Percentile (n=", n, ")")
-  fname <- paste0("histogram_top10pct_all_nmers_hla_", out_date, ".pdf")
+  fname <- "histogram_top10pct_all_nmers_hla.pdf"
   plot_hist(top_all, title, fname, "allele", cmap, "HLA allele")
 }
 
@@ -239,7 +227,7 @@ for (len in c("08", "09", "10", "11")) {
   if (nrow(dt_i) == 0) next
   cmap  <- allele_colour_map(dt_i$allele)
   title <- paste0(len, "-mers | Top 10 Percentile | Allele breakdown")
-  fname <- paste0("pie_top10pct_", len, "mer_allele_", out_date, ".pdf")
+  fname <- paste0("pie_top10pct_", len, "mer_allele.pdf")
   plot_pie(dt_i, "allele", title, fname, cmap, "HLA allele")
 }
 
@@ -247,14 +235,14 @@ for (len in c("08", "09", "10", "11")) {
 if (nrow(top_all) > 0) {
   cmap  <- allele_colour_map(top_all$allele)
   title <- "All n-mers | Top 10 Percentile | Allele breakdown"
-  fname <- paste0("pie_top10pct_all_nmers_allele_", out_date, ".pdf")
+  fname <- "pie_top10pct_all_nmers_allele.pdf"
   plot_pie(top_all, "allele", title, fname, cmap, "HLA allele")
 }
 
 # All n-mers: length distribution
 if (nrow(top_all) > 0) {
   title <- "All n-mers | Top 10 Percentile | Length breakdown"
-  fname <- paste0("pie_top10pct_all_nmers_len_", out_date, ".pdf")
+  fname <- "pie_top10pct_all_nmers_len.pdf"
   plot_pie(top_all, "len_label", title, fname, LEN_COLOURS, "n-mer length")
 }
 

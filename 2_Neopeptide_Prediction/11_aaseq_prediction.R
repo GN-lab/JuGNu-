@@ -25,6 +25,8 @@ start.time <- proc.time()  # Start timing -- moved after rm() so it actually sur
 # like start.time originally was, meant it got wiped immediately and stayed
 # undefined for the entire run.
 EXON_COORD_MAP <- tibble::tibble()
+# WT transcript coordinates for the later model-matched NJ sashimi plots.
+WT_EXON_ROWS <- list()
 
 # Suppress package startup messages and load explicitly
 suppressPackageStartupMessages({
@@ -50,7 +52,7 @@ directory_00 <- Sys.getenv("EXTERNAL_PATH")
 directory_03 <- Sys.getenv("STEP03_OUTPUT_DIR")
 directory_04 <- Sys.getenv("STEP04_OUTPUT_DIR")
 directory_10 <- Sys.getenv("STEP10_OUTPUT_DIR")
-directory_11 <- Sys.getenv("OUTPUT_DIR")
+directory_11 <- Sys.getenv("STEP11_OUTPUT_DIR")
 
 # If environment variables are not set, use default paths
 if (directory_00 == "") directory_00 <- "0_Input_Files/"
@@ -58,6 +60,20 @@ if (directory_03 == "") directory_03 <- "results/"
 if (directory_04 == "") directory_04 <- "results/"
 if (directory_10 == "") directory_10 <- "results/"
 if (directory_11 == "") directory_11 <- "results/"
+
+write_empty_NJ <- function(output) {
+  dir.create(output,recursive=TRUE,showWarnings=FALSE)
+  empty <- tibble(junc.id=character(),symbol=character(),ensg=character(),enst=character(),
+    enst.model=character(),aa.change=character(),aa.seq.wt=character(),aa.seq.alt=character(),
+    cds.seq.wt=character(),cds.seq.alt=character(),ln.wt=integer(),ln.alt=integer(),ln.diff=integer(),
+    fs=character(),sc=character(),type=character(),note=character(),check=character(),coord_check=character())
+  write_tsv(empty,file.path(output,"Res_AA_Prediction_Confirmed.tsv"))
+  wt <- tibble(junc.id=character(),enst.model=character(),exon_idx=integer(),
+    seqnames=character(),start=integer(),end=integer(),strand=character())
+  write_tsv(wt,file.path(output,"WT_Exon_Map.tsv"))
+  write_tsv(wt %>% mutate(cds_start=integer(),cds_end=integer(),aa_start=integer(),aa_end=integer()),
+    file.path(output,"Exon_CDS_AA_Map.tsv"))
+}
 
 # Also load the FASTA file for alt contigs -- LAZY AND OPTIONAL (was a hard
 # stop() before, even though this is only a fallback for sequences on
@@ -67,7 +83,7 @@ if (directory_11 == "") directory_11 <- "results/"
 # needs an alt-contig lookup, and if it's missing at that point we return NA
 # (with a warning) instead of halting a multi-hour run over a file that may
 # never actually be used.
-fasta_file <- file.path(directory_00, "Homo_sapiens.GRCh38.dna.toplevel.fa")
+fasta_file <- Sys.getenv("GENOME_FASTA")
 dna_fa <- NULL
 fasta_file_checked <- FALSE
 
@@ -127,23 +143,30 @@ get_sequence_smart <- function(seqname, start, end, strand) {
   })
 }
 
-#  Load files: Auto-detect and Load Latest Input Files -----------------------
+#  Load files: Load Input Files -----------------------
 
-# Helper to pick the most recent file matching a pattern in the current working directory
-latest_file <- function(pattern) {
+# Helper to read the fixed-name file matching a pattern in the current working directory
+result_file <- function(pattern) {
   files <- list.files(pattern = pattern)
   if (length(files) == 0) stop("No files match pattern ", pattern, " in ", getwd())
-  files[which.max(file.info(files)$mtime)]
+  files[1L]
 }
 
 # Get current date for output files (universal, not tied to input files)
-current_date <- format(Sys.Date(), "%Y%m%d")
+
 
 # From Step 10: PSR Tables for Neojunctions
 setwd(directory_10)
-psr_pattern <- "^PSR_Neojunctions_[0-9]{8}\\.tsv$"
-psr_file    <- latest_file(psr_pattern)
+psr_pattern <- "^PSR_Neojunctions\\.tsv$"
+psr_file    <- result_file(psr_pattern)
 dataframe_psr.neo <- data.table::fread(psr_file, na = c("", "NA"))
+
+# An IR-only cohort must not fail because there are no final NJ events.
+if (nrow(dataframe_psr.neo) == 0L) {
+  write_empty_NJ(directory_11)
+  cat("No final NJ events; wrote empty NJ outputs. The IR branch runs separately.\n")
+  quit(save="no",status=0L)
+}
 
 # Convert to tibble so dplyr verbs apply
 dataframe_psr.neo <- tibble::as_tibble(dataframe_psr.neo)
@@ -155,15 +178,15 @@ neo_ids <- dataframe_psr.neo %>%
 # From Step 03: GTF Table of Junctions Filtered for Protein-Coding & TPM
 setwd(directory_03)
 tpm_thresh  <- as.numeric(Sys.getenv("MIN_TPM", unset = "10"))
-gtf_pattern <- paste0("^GTF_ProteinCoding_Filter", tpm_thresh, "_[0-9]{8}\\.tsv$")
-gtf_file    <- latest_file(gtf_pattern)
+gtf_pattern <- paste0("^GTF_ProteinCoding_Filter", tpm_thresh, "\\.tsv$")
+gtf_file    <- result_file(gtf_pattern)
 dataframe_gtf <- data.table::fread(gtf_file, colClasses = list(character = "chr"))
 dataframe_gtf <- tibble::as_tibble(dataframe_gtf)
 
 # From Step 04: Annotated SJ Junction List Filtered by Step 03
 setwd(directory_04)
-sj_pattern  <- "^SJ_List_Filtered_by_GTF_ProteinCoding_ExpressedTranscripts_[0-9]{8}\\.tsv$"
-sj_file     <- latest_file(sj_pattern)
+sj_pattern  <- "^SJ_List_Filtered_by_GTF_ProteinCoding_ExpressedTranscripts\\.tsv$"
+sj_file     <- result_file(sj_pattern)
 dataframe_sj <- data.table::fread(sj_file, colClasses = list(character = "chr"))
 dataframe_sj <- tibble::as_tibble(dataframe_sj)
 
@@ -172,7 +195,7 @@ setwd(directory_00)
 
 # Load the raw file (5 columns: seqname, start, end, strand, motif)
 sj_raw <- data.table::fread(
-  "sjdbList.fromGTF.out.tab",
+  Sys.getenv("STAR_ANNOTATED_SJ_FILE"),
   header       = FALSE,
   sep          = "\t",
   quote        = "",
@@ -308,7 +331,9 @@ neo_ids_final <- neo_ids.3 %>%
 cat("Junctions with gene annotations:", nrow(neo_ids_final), "out of", nrow(neo_ids.3), "\n")
 
 if(nrow(neo_ids_final) == 0) {
-  stop("No junctions found with gene annotations. Cannot proceed with amino acid prediction.")
+  write_empty_NJ(directory_11)
+  cat("No NJ gene models available; wrote empty NJ outputs.\n")
+  quit(save="no",status=0L)
 }
 
 ###########################################################################
@@ -459,13 +484,13 @@ for(i in 1:nrow(neo_ids_final)) {
       NOTE <- "UNDEFINED"
       # discriminate 9 different patterns
       
-      # 1) ES; exon-skipping
+      # 1) Both splice sites match this transcript: exon skipping or its
+      # existing intron. A SINGLE skipped exon is sufficient for ES.
       if (nrow(exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(end + 1 == INT.START | INT.END == start - 1)) == 2) {
-        if (nrow(exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(INT.START < start & end < INT.END)) > 1) {
-          TYPE <- "ES"
-          IDX <- exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(end == INT.START - 1 | INT.END + 1 == start) %>% dplyr::pull(idx)
-          NOTE <- paste0("lt.", IDX[1], "-rt.", IDX[2])
-        }
+        N.SKIPPED <- nrow(exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(INT.START < start & end < INT.END))
+        TYPE <- if (N.SKIPPED >= 1L) "ES" else "CANONICAL"
+        IDX <- exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(end == INT.START - 1 | INT.END + 1 == start) %>% dplyr::pull(idx)
+        NOTE <- paste0("lt.", IDX[1], "-rt.", IDX[2])
       } else if (nrow(exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(INT.END + 1 == start)) == 1) {  # LEFT
         RT.SIDE <- exons.introns.j %>% dplyr::filter(lab == "exon") %>% dplyr::filter(INT.END + 1 == start)
         LT.SIDE <- exons.introns.j %>% dplyr::filter(start <= INT.START & INT.START <= end)
@@ -673,6 +698,15 @@ for(i in 1:nrow(neo_ids_final)) {
               "| wt_ok =", check_wt, "| alt_ok =", check_alt, "\n")
         }
         
+        # Export the exact WT exon model used for this prediction. This adds
+        # plotting metadata only; CDS construction and translation are unchanged.
+        if (check_wt && nrow(exons.j.map) > 0) {
+          wt_rows <- exons.j.map %>%
+            dplyr::mutate(junc.id = JUNC.ID, enst.model = ENST.j) %>%
+            dplyr::select(junc.id, enst.model, exon_idx, seqnames, start, end, strand)
+          WT_EXON_ROWS[[length(WT_EXON_ROWS) + 1L]] <- wt_rows
+        }
+
         # Persist the ALT exon->coordinate map -- only rows that actually
         # contribute to the CDS, only if the reconstruction check passed for
         # ALT (a failed map is worse than no map -- don't propagate bad
@@ -774,6 +808,12 @@ for(i in 1:nrow(neo_ids_final)) {
   }
 }
 
+if (nrow(neo_ids.4) == 0L) {
+  write_empty_NJ(directory_11)
+  cat("No NJ coding predictions available; wrote empty NJ outputs.\n")
+  quit(save="no",status=0L)
+}
+
 # Debug: Check if start.time exists
 cat("Debug: Does start.time exist before RUNTIME?", exists("start.time"), "\n")
 if (!exists("start.time")) {
@@ -798,13 +838,22 @@ neo_ids.5 <- neo_ids_final %>%
   right_join(neo_ids.4, by = "junc.id")
 
 setwd(directory_11)
-filename_out <- paste0("Res_AA_Prediction_Confirmed_", current_date, ".tsv")
+filename_out <- "Res_AA_Prediction_Confirmed.tsv"
 write_tsv(neo_ids.5, filename_out, na = "NA", col_names = TRUE)
 
 # Write the exon -> CDS/AA coordinate map (NEW). Step 12 reads this to attach
 # peptide coordinates and flag n-mers that span an exon-exon boundary.
-filename_coord_map <- paste0("Exon_CDS_AA_Map_", current_date, ".tsv")
+filename_coord_map <- "Exon_CDS_AA_Map.tsv"
 write_tsv(EXON_COORD_MAP, filename_coord_map, na = "NA", col_names = TRUE)
+
+WT_EXON_MAP <- if (length(WT_EXON_ROWS)) {
+  dplyr::distinct(dplyr::bind_rows(WT_EXON_ROWS))
+} else {
+  tibble::tibble(junc.id = character(), enst.model = character(), exon_idx = integer(),
+                seqnames = character(), start = integer(), end = integer(), strand = character())
+}
+write_tsv(WT_EXON_MAP, "WT_Exon_Map.tsv", na = "NA", col_names = TRUE)
+
 
 n_mismatch <- sum(neo_ids.5$coord_check == "MISMATCH", na.rm = TRUE)
 n_error    <- sum(neo_ids.5$coord_check == "ERROR", na.rm = TRUE)

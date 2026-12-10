@@ -18,18 +18,18 @@
 #
 # Output files:
 #   ALT (tumour-specific, WT-filtered):
-#     alt_concordance_tier1_YYYYMMDD.tsv   -- both tools strong
-#     alt_concordance_tier2_YYYYMMDD.tsv   -- moderate agreement
-#     alt_concordance_tier3_YYYYMMDD.tsv   -- discordant
-#     alt_concordance_all_YYYYMMDD.tsv     -- all tiers combined
+#     alt_concordance_tier1.tsv   -- both tools strong
+#     alt_concordance_tier2.tsv   -- moderate agreement
+#     alt_concordance_tier3.tsv   -- discordant
+#     alt_concordance_all.tsv     -- all tiers combined
 #   WT (native immunopeptidome reference):
-#     wt_concordance_tier1_YYYYMMDD.tsv
-#     wt_concordance_tier2_YYYYMMDD.tsv
-#     wt_concordance_tier3_YYYYMMDD.tsv
-#     wt_concordance_all_YYYYMMDD.tsv
+#     wt_concordance_tier1.tsv
+#     wt_concordance_tier2.tsv
+#     wt_concordance_tier3.tsv
+#     wt_concordance_all.tsv
 #   Shared:
-#     cross_alg_all_nmers_YYYYMMDD.tsv    -- clean ALT full join (for 15b/c/d)
-#     wt_exclusion_peptides_YYYYMMDD.txt  -- list of excluded WT peptides
+#     cross_alg_all_nmers.tsv    -- clean ALT full join (for 15b/c/d)
+#     wt_exclusion_peptides.txt  -- list of excluded WT peptides
 
 ###########################################################################
 #  Step 0: Packages and config
@@ -59,40 +59,6 @@ MHC_AFF_NM  <- 500    # MHCflurry affinity strictly < this nM = binder
 #  Step 1: Detect file dates from existing files
 ###########################################################################
 
-# 13a raw date: netmhcpan_09mer_YYYY_MMDD.tsv
-nmp_raw_scan <- list.files(directory_13,
-                            pattern = "^netmhcpan_09mer_[0-9]{4}_[0-9]{4}\\.tsv$")
-if (length(nmp_raw_scan) == 0)
-  stop("[ERROR] No netmhcpan_09mer_YYYY_MMDD.tsv in: ", directory_13)
-nmp_run_date <- sub("^netmhcpan_09mer_([0-9]{4}_[0-9]{4})\\.tsv$", "\\1",
-                    nmp_raw_scan[which.max(
-                      file.info(file.path(directory_13, nmp_raw_scan))$mtime)])
-
-# 14b ALT date: 09mers_flank_mhcflurry_YYYY_MMDD.csv
-mhc_scan <- list.files(directory_14,
-                        pattern = "^09mers_flank_mhcflurry_[0-9]{4}_[0-9]{4}\\.csv$")
-if (length(mhc_scan) == 0)
-  stop("[ERROR] No 09mers_flank_mhcflurry_YYYY_MMDD.csv in: ", directory_14)
-mhc_date <- sub("^09mers_flank_mhcflurry_([0-9]{4}_[0-9]{4})\\.csv$", "\\1",
-                mhc_scan[which.max(
-                  file.info(file.path(directory_14, mhc_scan))$mtime)])
-
-# 14b WT date: 09mers_flank_mhcflurry_wt_YYYY_MMDD.csv
-mhc_wt_scan <- list.files(directory_14,
-                           pattern = "^09mers_flank_mhcflurry_wt_[0-9]{4}_[0-9]{4}\\.csv$")
-if (length(mhc_wt_scan) == 0)
-  stop("[ERROR] No 09mers_flank_mhcflurry_wt_YYYY_MMDD.csv in: ", directory_14)
-mhc_wt_date <- sub("^09mers_flank_mhcflurry_wt_([0-9]{4}_[0-9]{4})\\.csv$", "\\1",
-                   mhc_wt_scan[which.max(
-                     file.info(file.path(directory_14, mhc_wt_scan))$mtime)])
-
-current_date <- format(Sys.Date(), "%Y%m%d")
-
-cat("=== File dates detected ===\n")
-cat("[INFO] NetMHCpan raw (13a):      ", nmp_run_date, "\n")
-cat("[INFO] MHCFlurry ALT (14b):      ", mhc_date,     "\n")
-cat("[INFO] MHCFlurry WT  (14b):      ", mhc_wt_date,  "\n")
-cat("[INFO] Output date:              ", current_date,  "\n")
 cat("[INFO] Tier 1: NMP EL rank <",  NMP_SB_RANK, "% AND MHCflurry <", MHC_AFF_NM, "nM\n")
 cat("[INFO] Tier 2: NMP EL rank <",  NMP_WB_RANK, "% AND MHCflurry <", MHC_AFF_NM, "nM\n")
 
@@ -103,10 +69,10 @@ cat("[INFO] Tier 2: NMP EL rank <",  NMP_WB_RANK, "% AND MHCflurry <", MHC_AFF_N
 load_nmp_raw <- function(len, type = "alt") {
   if (type == "wt") {
     f <- file.path(directory_13,
-                   paste0("netmhcpan_", len, "mer_wt_", nmp_run_date, ".tsv"))
+                   paste0("netmhcpan_", len, "mer_wt.tsv"))
   } else {
     f <- file.path(directory_13,
-                   paste0("netmhcpan_", len, "mer_", nmp_run_date, ".tsv"))
+                   paste0("netmhcpan_", len, "mer.tsv"))
   }
   if (!file.exists(f)) { warning("[WARN] Missing: ", f); return(data.table()) }
   cat(sprintf("[INFO]   Loading NMP %s %smer...\n", type, len))
@@ -126,10 +92,10 @@ load_nmp_raw <- function(len, type = "alt") {
 load_mhc_raw <- function(len, type = "alt") {
   if (type == "wt") {
     f <- file.path(directory_14,
-                   paste0(len, "mers_flank_mhcflurry_wt_", mhc_wt_date, ".csv"))
+                   paste0(len, "mers_flank_mhcflurry_wt.csv"))
   } else {
     f <- file.path(directory_14,
-                   paste0(len, "mers_flank_mhcflurry_", mhc_date, ".csv"))
+                   paste0(len, "mers_flank_mhcflurry.csv"))
   }
   if (!file.exists(f)) { warning("[WARN] Missing: ", f); return(data.table()) }
   cat(sprintf("[INFO]   Loading MHC %s %smer...\n", type, len))
@@ -212,10 +178,10 @@ write_tiers <- function(dt, prefix) {
   setorder(tier3, concordance_tier, nmp_EL_rank)
   setorder(all_t, concordance_tier, nmp_EL_rank)
 
-  fwrite(tier1, paste0(prefix, "_tier1_", current_date, ".tsv"), sep="\t", na="NA")
-  fwrite(tier2, paste0(prefix, "_tier2_", current_date, ".tsv"), sep="\t", na="NA")
-  fwrite(tier3, paste0(prefix, "_tier3_", current_date, ".tsv"), sep="\t", na="NA")
-  fwrite(all_t, paste0(prefix, "_all_",   current_date, ".tsv"), sep="\t", na="NA")
+  fwrite(tier1, paste0(prefix, "_tier1.tsv"), sep="\t", na="NA")
+  fwrite(tier2, paste0(prefix, "_tier2.tsv"), sep="\t", na="NA")
+  fwrite(tier3, paste0(prefix, "_tier3.tsv"), sep="\t", na="NA")
+  fwrite(all_t, paste0(prefix, "_all.tsv"), sep="\t", na="NA")
 
   cat(sprintf("\n  [%s] Tier 1 (High confidence):   %d rows\n", prefix, nrow(tier1)))
   cat(sprintf("  [%s] Tier 2 (Medium confidence): %d rows\n", prefix, nrow(tier2)))
@@ -243,9 +209,9 @@ for (i in seq_along(lengths)) {
   len <- lengths[i]
   cat(sprintf("[INFO] Collecting unique WT peptides for %smer...\n", len))
   nmp_file <- file.path(directory_13,
-                        paste0("netmhcpan_", len, "mer_wt_", nmp_run_date, ".tsv"))
+                        paste0("netmhcpan_", len, "mer_wt.tsv"))
   mhc_file <- file.path(directory_14,
-                        paste0(len, "mers_flank_mhcflurry_wt_", mhc_wt_date, ".csv"))
+                        paste0(len, "mers_flank_mhcflurry_wt.csv"))
   # Step 1 needs no scores: reading one column instead of fourteen materially
   # reduces both resident memory and I/O.
   nmp_peptides <- fread(nmp_file, select = "peptide", na.strings = c("", "NA"))
@@ -265,9 +231,8 @@ cat(sprintf("\n[INFO] Total unique WT peptides to exclude: %d\n", length(wt_excl
 # Write exclusion list for traceability
 setwd(directory_15)
 writeLines(wt_exclusion,
-           paste0("wt_exclusion_peptides_", current_date, ".txt"))
-cat(sprintf("[INFO] WT exclusion list written: wt_exclusion_peptides_%s.txt\n",
-            current_date))
+           "wt_exclusion_peptides.txt")
+cat("[INFO] WT exclusion list written: wt_exclusion_peptides.txt\n")
 
 ###########################################################################
 #  ======================== STEP 2a: CLEAN ALT IMMUNOPEPTIDOME ===========
@@ -281,10 +246,10 @@ cat("\n========== STEP 2a: Clean ALT immunopeptidome (by length) ==========\n")
 process_in_chunks <- function(type, apply_wt_exclusion = FALSE) {
   prefix <- paste0(type, "_concordance")
   paths <- c(
-    tier1 = file.path(directory_15, paste0(prefix, "_tier1_", current_date, ".tsv")),
-    tier2 = file.path(directory_15, paste0(prefix, "_tier2_", current_date, ".tsv")),
-    tier3 = file.path(directory_15, paste0(prefix, "_tier3_", current_date, ".tsv")),
-    all   = file.path(directory_15, paste0(prefix, "_all_",   current_date, ".tsv"))
+    tier1 = file.path(directory_15, paste0(prefix, "_tier1.tsv")),
+    tier2 = file.path(directory_15, paste0(prefix, "_tier2.tsv")),
+    tier3 = file.path(directory_15, paste0(prefix, "_tier3.tsv")),
+    all   = file.path(directory_15, paste0(prefix, "_all.tsv"))
   )
   unlink(paths)
   counts <- setNames(integer(4), c("Tier1_HighConfidence",
@@ -329,7 +294,7 @@ alt_results <- process_in_chunks("alt", apply_wt_exclusion = TRUE)
 
 # Exact compatibility alias used by downstream 15b/c/d.
 file.copy(alt_results$paths[["all"]],
-          file.path(directory_15, paste0("cross_alg_all_nmers_", current_date, ".tsv")),
+          file.path(directory_15, "cross_alg_all_nmers.tsv"),
           overwrite = TRUE)
 
 ###########################################################################

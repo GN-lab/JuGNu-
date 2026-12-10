@@ -6,10 +6,10 @@
 #          (SB) rows, then select the best HLA allele per peptide using the
 #          lowest EL rank (= best presentation likelihood).
 #
-# Input:   netmhcpan_XXmer_YYYY_MMDD.tsv         (ALT, from Step 13a)
-#          netmhcpan_XXmer_wt_YYYY_MMDD.tsv      (WT,  from Step 13a)
-# Output:  netmhcpan_XXmer_selected_alleles_YYYYMMDD.tsv
-#          netmhcpan_XXmer_wt_selected_alleles_YYYYMMDD.tsv
+# Input:   netmhcpan_XXmer.tsv         (ALT, from Step 13a)
+#          netmhcpan_XXmer_wt.tsv      (WT,  from Step 13a)
+# Output:  netmhcpan_XXmer_selected_alleles.tsv
+#          netmhcpan_XXmer_wt_selected_alleles.tsv
 #
 # Key columns in input:
 #   allele | peptide | core | netmhcpan_EL_score | netmhcpan_EL_rank |
@@ -33,11 +33,8 @@ library(data.table)
 
 # Directories from environment (set in config.sh / job submission)
 #
-# IMPORTANT: 13a writes its TSV output to OUTPUT_DIR (main results directory).
-#            13b reads from there and writes its selected-allele files to
-#            STEP13_OUTPUT_DIR (which may be the same or a sub-directory).
-#            If STEP13_OUTPUT_DIR is not set, fall back to OUTPUT_DIR for both.
-input_dir    <- Sys.getenv("OUTPUT_DIR")       # where 13a wrote its files
+# NetMHCpan predictions and selected-allele tables share STEP13_OUTPUT_DIR.
+input_dir    <- Sys.getenv("STEP13_OUTPUT_DIR")       # where 13a wrote its files
 directory_13 <- Sys.getenv("STEP13_OUTPUT_DIR") # where 13b writes its output
 
 if (nchar(input_dir) == 0)    stop("OUTPUT_DIR not set -- source config.sh first")
@@ -48,26 +45,6 @@ if (nchar(directory_13) == 0) {
 
 dir.create(directory_13, showWarnings = FALSE, recursive = TRUE)
 
-# Detect run_date from the most recently written 09mer ALT file in input_dir.
-# 13a uses RUN_DATE=$(date +%Y_%m%d) e.g. "2026_0716" -- this avoids a date
-# mismatch when 13b runs on a different calendar day from 13a.
-nmp_files <- list.files(input_dir, pattern = "^netmhcpan_09mer_[0-9]{4}_[0-9]{4}\\.tsv$")
-if (length(nmp_files) == 0) {
-  stop("[ERROR] No netmhcpan_09mer_YYYY_MMDD.tsv files found in: ", input_dir,
-       "\n  Has Step 13a finished running?")
-}
-# Pick the most recently modified file and extract its date stamp
-nmp_mtimes  <- file.info(file.path(input_dir, nmp_files))$mtime
-run_date    <- sub("^netmhcpan_09mer_(.+)\\.tsv$", "\\1",
-                   nmp_files[which.max(nmp_mtimes)])
-# out_date for output filenames: strip underscores -> YYYYMMDD
-out_date    <- gsub("_", "", run_date)
-
-cat("[INFO] Reading 13a files from:     ", input_dir,    "\n")
-cat("[INFO] Writing 13b files to:       ", directory_13, "\n")
-cat("[INFO] Detected 13a run_date:      ", run_date,     "\n")
-cat("[INFO] Output files will be dated: ", out_date,     "\n")
-
 ###########################################################################
 #  Step 1: Helper -- load, filter SB, select best allele per peptide -----
 ###########################################################################
@@ -76,11 +53,11 @@ select_top_allele <- function(length_label, type = "alt") {
 
   # Build input filename
   if (type == "wt") {
-    infile  <- file.path(input_dir,    paste0("netmhcpan_", length_label, "mer_wt_", run_date, ".tsv"))
-    outfile <- file.path(directory_13, paste0("netmhcpan_", length_label, "mer_wt_selected_alleles_", out_date, ".tsv"))
+    infile  <- file.path(input_dir,    paste0("netmhcpan_", length_label, "mer_wt.tsv"))
+    outfile <- file.path(directory_13, paste0("netmhcpan_", length_label, "mer_wt_selected_alleles.tsv"))
   } else {
-    infile  <- file.path(input_dir,    paste0("netmhcpan_", length_label, "mer_", run_date, ".tsv"))
-    outfile <- file.path(directory_13, paste0("netmhcpan_", length_label, "mer_selected_alleles_", out_date, ".tsv"))
+    infile  <- file.path(input_dir,    paste0("netmhcpan_", length_label, "mer.tsv"))
+    outfile <- file.path(directory_13, paste0("netmhcpan_", length_label, "mer_selected_alleles.tsv"))
   }
 
   if (!file.exists(infile)) {
@@ -149,9 +126,9 @@ cat("\n=== 13b Summary ===\n")
 for (len in c("08", "09", "10", "11")) {
   for (tp in c("alt", "wt")) {
     if (tp == "wt") {
-      f <- file.path(directory_13, paste0("netmhcpan_", len, "mer_wt_selected_alleles_", out_date, ".tsv"))
+      f <- file.path(directory_13, paste0("netmhcpan_", len, "mer_wt_selected_alleles.tsv"))
     } else {
-      f <- file.path(directory_13, paste0("netmhcpan_", len, "mer_selected_alleles_", out_date, ".tsv"))
+      f <- file.path(directory_13, paste0("netmhcpan_", len, "mer_selected_alleles.tsv"))
     }
     if (file.exists(f)) {
       n <- nrow(fread(f, nrows = Inf, select = 1L))

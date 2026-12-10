@@ -19,24 +19,23 @@ library(tidyverse)
 library(data.table)  # For faster reading and operations
 
 # Load Directories from Env (sourced from config.sh)
-input_dir    <- Sys.getenv("INPUT_DIR")          # /data/rds/DMP/UCEC/EVOLIMMU/graichand/Neojuction_pred/SSNIP/0_Input_Files
-directory_12 <- Sys.getenv("STEP12_OUTPUT_DIR")  # == OUTPUT_DIR from config
-directory_14 <- Sys.getenv("STEP14_OUTPUT_DIR")  # == OUTPUT_DIR from config
+input_dir    <- Sys.getenv("INPUT_DIR")
+directory_12 <- Sys.getenv("BINDING_INPUT_DIR")  # == OUTPUT_DIR from config
+directory_14 <- Sys.getenv("MHCFLURRY_INPUT_DIR")  # == OUTPUT_DIR from config
 
 # Path to OptiType results (configure in config.sh or use default)
 optitype_dir <- Sys.getenv("OPTITYPE_OUTPUT_DIR")
 
 # Input filenames (n-mers from Step 12 outputs in directory_12)
-nmers_08_file <- "2023_0812_hlathenalist_msic_08mers.tsv"
-nmers_09_file <- "2023_0812_hlathenalist_msic_09mers.tsv"
-nmers_10_file <- "2023_0812_hlathenalist_msic_10mers.tsv"
-nmers_11_file <- "2023_0812_hlathenalist_msic_11mers.tsv"
+nmers_08_file <- "hlathenalist_msic_08mers.tsv"
+nmers_09_file <- "hlathenalist_msic_09mers.tsv"
+nmers_10_file <- "hlathenalist_msic_10mers.tsv"
+nmers_11_file <- "hlathenalist_msic_11mers.tsv"
 
 # Samples file in INPUT_DIR
-samples_file <- file.path(input_dir, "samples.txt")  # Adjust if samples.txt is elsewhere
+samples_file <- Sys.getenv("SELECTED_SAMPLES_TXT")  # Adjust if samples.txt is elsewhere
 
 # Hardcode run date for outputs
-run_date <- "2026_1124"
 
 # Load Samples List
 user_samples <- fread(
@@ -247,22 +246,22 @@ for (i in 1:4) {
 
 # Write to STEP14_OUTPUT_DIR
 setwd(directory_14)
-suffix <- paste0(run_date, ".csv")  # Distinguish from original
+suffix <- ".csv"
 
 fwrite(get("8mer_final"),
-       paste0("08mer_mhcflurry_input_", suffix),
+       paste0("08mer_mhcflurry_input", suffix),
        sep = ",", na = "NA", col.names = TRUE, quote = TRUE)
 
 fwrite(get("9mer_final"),
-       paste0("09mer_mhcflurry_input_", suffix),
+       paste0("09mer_mhcflurry_input", suffix),
        sep = ",", na = "NA", col.names = TRUE, quote = TRUE)
 
 fwrite(get("10mer_final"),
-       paste0("10mer_mhcflurry_input_", suffix),
+       paste0("10mer_mhcflurry_input", suffix),
        sep = ",", na = "NA", col.names = TRUE, quote = TRUE)
 
 fwrite(get("11mer_final"),
-       paste0("11mer_mhcflurry_input_", suffix),
+       paste0("11mer_mhcflurry_input", suffix),
        sep = ",", na = "NA", col.names = TRUE, quote = TRUE)
 
 print("Step 14a: MHCflurry input CSVs generated with alleles extracted from OptiType results per sample.")
@@ -276,12 +275,12 @@ print("Step 14a: MHCflurry input CSVs generated with alleles extracted from Opti
 # Step 15e uses to remove any ALT neoantigen (peptide + allele) that also
 # arises from the WT sequence, so it isn't miscounted as tumour-specific.
 
-nmers_08_wt_file <- "2023_0812_hlathenalist_msic_08mers_wt.tsv"
-nmers_09_wt_file <- "2023_0812_hlathenalist_msic_09mers_wt.tsv"
-nmers_10_wt_file <- "2023_0812_hlathenalist_msic_10mers_wt.tsv"
-nmers_11_wt_file <- "2023_0812_hlathenalist_msic_11mers_wt.tsv"
+nmers_08_wt_file <- "hlathenalist_msic_08mers_wt.tsv"
+nmers_09_wt_file <- "hlathenalist_msic_09mers_wt.tsv"
+nmers_10_wt_file <- "hlathenalist_msic_10mers_wt.tsv"
+nmers_11_wt_file <- "hlathenalist_msic_11mers_wt.tsv"
 
-setwd(directory_12)
+setwd(Sys.getenv("WT_NATIVE_PEPTIDE_DIR"))
 nmers_08_wt <- fread(nmers_08_wt_file, na.strings = c("", "NA"))
 nmers_09_wt <- fread(nmers_09_wt_file, na.strings = c("", "NA"))
 nmers_10_wt <- fread(nmers_10_wt_file, na.strings = c("", "NA"))
@@ -334,7 +333,7 @@ for (i in 1:4) {
 }
 
 setwd(directory_14)
-suffix_wt <- paste0("wt_", run_date, ".csv")
+suffix_wt <- "wt.csv"
 
 fwrite(get("8mer_final_wt"),
        paste0("08mer_mhcflurry_input_", suffix_wt),

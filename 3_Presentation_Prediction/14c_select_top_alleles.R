@@ -17,20 +17,15 @@ library(parallel)
 
 # Load Directories from environment
 input_dir      <- Sys.getenv("INPUT_DIR")
-directory_14_in  <- Sys.getenv("OUTPUT_DIR")       # Where MHCflurry outputs are (Step 14b)
+directory_14_in  <- Sys.getenv("STEP14_OUTPUT_DIR")       # Where MHCflurry outputs are (Step 14b)
 directory_14_out <- Sys.getenv("STEP14_OUTPUT_DIR")
 optitype_dir     <- Sys.getenv("OPTITYPE_OUTPUT_DIR")
 
-# Auto-detect the newest matching file instead of a hardcoded date (NEW).
-# The old hardcoded RUN_DATE <- "2025_1124" no longer matched what 14b.sh
-# actually writes (RUN_DATE="2026_1124" there) -- meaning this script was
-# silently reading stale November 2025 predictions instead of the current
-# run's output, with no error to warn you. This can't go stale the same
-# way again, since it always picks whatever file is actually newest.
-latest_file <- function(pattern, dir = ".") {
+# Read fixed-name prediction files from the configured MHCflurry directory.
+result_file <- function(pattern, dir = ".") {
   files <- list.files(path = dir, pattern = pattern, full.names = TRUE)
   if (length(files) == 0) stop("No files match pattern ", pattern, " in ", dir)
-  files[which.max(file.info(files)$mtime)]
+  files[1L]
 }
 
 ###########################################################################
@@ -39,7 +34,7 @@ latest_file <- function(pattern, dir = ".") {
 
 # Load sample IDs
 samples_list <- fread(
-  file.path(input_dir, "samples.txt"),
+  Sys.getenv("SELECTED_SAMPLES_TXT"),
   header = FALSE, col.names = "sample"
 )$sample %>%
   unique()
@@ -167,10 +162,10 @@ standardize_cols <- function(dt) {
   dt
 }
 
-alt_file_08 <- latest_file("^08mers_flank_mhcflurry_[0-9_]+\\.csv$", directory_14_in)
-alt_file_09 <- latest_file("^09mers_flank_mhcflurry_[0-9_]+\\.csv$", directory_14_in)
-alt_file_10 <- latest_file("^10mers_flank_mhcflurry_[0-9_]+\\.csv$", directory_14_in)
-alt_file_11 <- latest_file("^11mers_flank_mhcflurry_[0-9_]+\\.csv$", directory_14_in)
+alt_file_08 <- result_file("^08mers_flank_mhcflurry\\.csv$", directory_14_in)
+alt_file_09 <- result_file("^09mers_flank_mhcflurry\\.csv$", directory_14_in)
+alt_file_10 <- result_file("^10mers_flank_mhcflurry\\.csv$", directory_14_in)
+alt_file_11 <- result_file("^11mers_flank_mhcflurry\\.csv$", directory_14_in)
 cat("ALT MHCflurry files (newest match):\n",
     alt_file_08, "\n", alt_file_09, "\n", alt_file_10, "\n", alt_file_11, "\n\n")
 
@@ -183,10 +178,10 @@ mhc_11 <- standardize_cols(fread(alt_file_11, na = c("", "NA")))
 # Load MHCflurry Outputs -- WT/self side (NEW) -----------------------------
 ###########################################################################
 
-wt_file_08 <- latest_file("^08mers_flank_mhcflurry_wt_[0-9_]+\\.csv$", directory_14_in)
-wt_file_09 <- latest_file("^09mers_flank_mhcflurry_wt_[0-9_]+\\.csv$", directory_14_in)
-wt_file_10 <- latest_file("^10mers_flank_mhcflurry_wt_[0-9_]+\\.csv$", directory_14_in)
-wt_file_11 <- latest_file("^11mers_flank_mhcflurry_wt_[0-9_]+\\.csv$", directory_14_in)
+wt_file_08 <- result_file("^08mers_flank_mhcflurry_wt\\.csv$", directory_14_in)
+wt_file_09 <- result_file("^09mers_flank_mhcflurry_wt\\.csv$", directory_14_in)
+wt_file_10 <- result_file("^10mers_flank_mhcflurry_wt\\.csv$", directory_14_in)
+wt_file_11 <- result_file("^11mers_flank_mhcflurry_wt\\.csv$", directory_14_in)
 cat("WT MHCflurry files (newest match):\n",
     wt_file_08, "\n", wt_file_09, "\n", wt_file_10, "\n", wt_file_11, "\n\n")
 
@@ -240,17 +235,17 @@ mhc_10_sample <- per_sample_max(mhc_10_top, hla_parsed)
 mhc_11_sample <- per_sample_max(mhc_11_top, hla_parsed)
 
 setwd(directory_14_out)
-current_date <- format(Sys.Date(), "%Y%m%d")
 
-fwrite(mhc_08_top, paste0("mhcflurry_08mer_top_", current_date, ".tsv"), sep = "\t")
-fwrite(mhc_09_top, paste0("mhcflurry_09mer_top_", current_date, ".tsv"), sep = "\t")
-fwrite(mhc_10_top, paste0("mhcflurry_10mer_top_", current_date, ".tsv"), sep = "\t")
-fwrite(mhc_11_top, paste0("mhcflurry_11mer_top_", current_date, ".tsv"), sep = "\t")
 
-fwrite(mhc_08_sample, paste0("mhcflurry_08mer_per_sample_", current_date, ".tsv"), sep = "\t")
-fwrite(mhc_09_sample, paste0("mhcflurry_09mer_per_sample_", current_date, ".tsv"), sep = "\t")
-fwrite(mhc_10_sample, paste0("mhcflurry_10mer_per_sample_", current_date, ".tsv"), sep = "\t")
-fwrite(mhc_11_sample, paste0("mhcflurry_11mer_per_sample_", current_date, ".tsv"), sep = "\t")
+fwrite(mhc_08_top, "mhcflurry_08mer_top.tsv", sep = "\t")
+fwrite(mhc_09_top, "mhcflurry_09mer_top.tsv", sep = "\t")
+fwrite(mhc_10_top, "mhcflurry_10mer_top.tsv", sep = "\t")
+fwrite(mhc_11_top, "mhcflurry_11mer_top.tsv", sep = "\t")
+
+fwrite(mhc_08_sample, "mhcflurry_08mer_per_sample.tsv", sep = "\t")
+fwrite(mhc_09_sample, "mhcflurry_09mer_per_sample.tsv", sep = "\t")
+fwrite(mhc_10_sample, "mhcflurry_10mer_per_sample.tsv", sep = "\t")
+fwrite(mhc_11_sample, "mhcflurry_11mer_per_sample.tsv", sep = "\t")
 
 cat("ALT tops exported. Starting WT (much larger files) -- one length at a time to keep peak memory down...\n")
 
@@ -296,8 +291,8 @@ for (len in names(wt_files)) {
   mhc_wt_sample <- per_sample_max(mhc_wt_top, hla_parsed)
   cat("  Per-sample top computed:", nrow(mhc_wt_sample), "rows\n")
 
-  fwrite(mhc_wt_top, paste0("mhcflurry_", len, "mer_wt_top_", current_date, ".tsv"), sep = "\t")
-  fwrite(mhc_wt_sample, paste0("mhcflurry_", len, "mer_wt_per_sample_", current_date, ".tsv"), sep = "\t")
+  fwrite(mhc_wt_top, paste0("mhcflurry_", len, "mer_wt_top.tsv"), sep = "\t")
+  fwrite(mhc_wt_sample, paste0("mhcflurry_", len, "mer_wt_per_sample.tsv"), sep = "\t")
   cat("  Wrote WT", len, "mer output files.\n")
 
   rm(mhc_wt_top, mhc_wt_sample); gc()

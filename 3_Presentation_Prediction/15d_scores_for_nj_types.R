@@ -9,11 +9,11 @@
 #   3. Generate HLA and sample summary tables
 #   4. Generate figures (NJ type, frameshift, HLA, sample)
 #
-# Input (15c): alt_neoA_to_neoJ_map_YYYYMMDD.tsv
-#              wt_neoA_to_neoJ_map_YYYYMMDD.tsv
-# Input (results): Count_Neojunctions_YYYYMMDD.tsv
-#                  Patient_List_Post_TumorPurity_Filter_0.60.txt
-#                  2023_0812_peptide_coordinate_map_XXmers.tsv
+# Input (15c): alt_neoA_to_neoJ_map.tsv
+#              wt_neoA_to_neoJ_map.tsv
+# Input (results): Count_Neojunctions.tsv
+#                  Selected_Samples.tsv
+#                  peptide_coordinate_map_XXmers.tsv
 
 ###########################################################################
 #  Step 0: Packages and config
@@ -25,9 +25,9 @@ library(ggplot2)
 library(RColorBrewer)
 library(gridExtra)
 
-output_dir        <- Sys.getenv("OUTPUT_DIR")
+output_dir        <- Sys.getenv("FINAL_RESULTS_DIR")
 directory_15      <- Sys.getenv("STEP15_OUTPUT_DIR")
-directory_figures <- Sys.getenv("STEP15_FIGURES_DIR")
+directory_figures <- Sys.getenv("FINAL_FIGURES_DIR")
 
 if (nchar(output_dir)   == 0) stop("OUTPUT_DIR not set -- source config.sh first")
 if (nchar(directory_15) == 0) directory_15 <- output_dir
@@ -46,6 +46,7 @@ TIER_COLOURS <- c(
 
 # NJ type colours
 TYPE_COLOURS <- c(
+  "IR"                 = "#8c52ff",
   "A3.gain"            = "#f94144", "A3.loss"          = "#f3722c",
   "A5.gain"            = "#f8961e", "A5.loss"          = "#f9c74f",
   "ES"                 = "#90be6d", "JUNC.WITHIN.EXON" = "#43aa8b",
@@ -53,33 +54,10 @@ TYPE_COLOURS <- c(
 )
 
 ###########################################################################
-#  Step 1: Detect dates from existing files
+#  Step 1: Use configured result paths
 ###########################################################################
 
-# 15c output date
-map_scan <- list.files(directory_15,
-                        pattern = "^alt_neoA_to_neoJ_map_[0-9]{8}\\.tsv$")
-if (length(map_scan) == 0)
-  stop("[ERROR] No alt_neoA_to_neoJ_map_YYYYMMDD.tsv in: ", directory_15,
-       "\n  Has Step 15c finished?")
-date_15c <- sub("^alt_neoA_to_neoJ_map_([0-9]{8})\\.tsv$", "\\1",
-                map_scan[which.max(
-                  file.info(file.path(directory_15, map_scan))$mtime)])
-
-# Count NJ date
-count_scan <- list.files(output_dir,
-                          pattern = "^Count_Neojunctions_[0-9]{8}\\.tsv$")
-date_count <- if (length(count_scan) > 0) {
-  sub("^Count_Neojunctions_([0-9]{8})\\.tsv$", "\\1",
-      count_scan[which.max(
-        file.info(file.path(output_dir, count_scan))$mtime)])
-} else { NULL }
-
-current_date <- format(Sys.Date(), "%Y%m%d")
-
-cat("[INFO] 15c output date:  ", date_15c,    "\n")
-cat("[INFO] Count NJ date:    ", date_count,   "\n")
-cat("[INFO] Output date:      ", current_date, "\n")
+count_available <- file.exists(file.path(Sys.getenv("STEP10_OUTPUT_DIR"), "Count_Neojunctions.tsv"))
 
 ###########################################################################
 #  Step 2: Load 15c mapped outputs
@@ -88,7 +66,7 @@ cat("[INFO] Output date:      ", current_date, "\n")
 cat("\n[STEP 2] Loading 15c junction maps...\n")
 
 alt_map <- fread(file.path(directory_15,
-                            paste0("alt_neoA_to_neoJ_map_", date_15c, ".tsv")),
+                            "alt_neoA_to_neoJ_map.tsv"),
                  na.strings = c("", "NA"), quote = "")
 cat(sprintf("[INFO] ALT map rows: %d\n", nrow(alt_map)))
 
@@ -109,23 +87,18 @@ cat(sprintf("[INFO] ALT Tier 1 rows after low-complexity filter: %d\n", nrow(alt
 cat(sprintf("[INFO] ALT Tier 1 unique peptides:   %d\n", uniqueN(alt_t1$peptide)))
 cat(sprintf("[INFO] ALT Tier 1 unique junctions:  %d\n", uniqueN(alt_t1$junc.id)))
 
-# Native WT candidates are not neojunctions and must never be loaded from
-# wt_neoA_to_neoJ_map. Step 15c preserves them without NJ mapping.
-wt_scan <- list.files(directory_15,
-                      pattern = "^wt_native_tier1_[0-9]{8}\\.tsv$")
-wt_t1 <- if (length(wt_scan) > 0) {
-  wt_file <- wt_scan[which.max(
-    file.info(file.path(directory_15, wt_scan))$mtime)]
-  dt <- fread(file.path(directory_15, wt_file),
-              na.strings = c("", "NA"), quote = "")
+# WT map (optional)
+wt_map_file <- file.path(directory_15,
+                          "wt_neoA_to_neoJ_map.tsv")
+wt_t1 <- if (file.exists(wt_map_file)) {
+  dt <- fread(wt_map_file, na.strings = c("", "NA"), quote = "")
   dt[, concordance_tier := gsub('^"|"$', "", concordance_tier)]
   dt[concordance_tier == "Tier1_HighConfidence"]
 } else {
-  cat("[WARN] wt_native_tier1 file not found -- skipping WT bed\n")
+  cat("[WARN] WT map file not found -- skipping WT bed\n")
   data.table()
 }
-cat(sprintf("[INFO] Native WT Tier 1 rows: %d | %d peptides\n",
-            nrow(wt_t1), uniqueN(wt_t1$peptide)))
+cat(sprintf("[INFO] WT Tier 1 rows: %d\n", nrow(wt_t1)))
 
 ###########################################################################
 #  Step 3: Generate bed files
@@ -133,9 +106,21 @@ cat(sprintf("[INFO] Native WT Tier 1 rows: %d | %d peptides\n",
 
 cat("\n[STEP 3] Generating bed files...\n")
 
+# Retained-intron peptides use exact ALT CDS/genomic blocks from 11d.
+# They cannot be represented as positions in an unmodified WT ENST protein.
+ir_candidates <- alt_t1[startsWith(junc.id,"IR|")]
+if(nrow(ir_candidates)) {
+  ir_file <- file.path(Sys.getenv("IR_PEPTIDE_OUTPUT_DIR",file.path(output_dir,"IR_peptides")),"IR_nmers.tsv")
+  ir_coords <- fread(ir_file,select=c("junc.id","enst.model","n_mer","aa_start","aa_end","genomic_blocks","normal_filter_status"))
+  setnames(ir_coords,"n_mer","peptide")
+  ir_hits <- merge(ir_candidates,unique(ir_coords),by=c("junc.id","enst.model","peptide"),all.x=TRUE,allow.cartesian=TRUE)
+  if(anyNA(ir_hits$genomic_blocks)) stop("IR peptide coordinate provenance is missing")
+  fwrite(ir_hits,file.path(output_dir,"IR_immunogenic_peptides.tsv"),sep="\t",na="NA")
+}
+
 # Load coordinate maps
-coord_files <- file.path(output_dir, paste0(
-  "2023_0812_peptide_coordinate_map_", c("08","09","10","11"), "mers.tsv"))
+coord_files <- file.path(Sys.getenv("STEP12_OUTPUT_DIR"), paste0(
+  "peptide_coordinate_map_", c("08","09","10","11"), "mers.tsv"))
 coord_files_exist <- coord_files[file.exists(coord_files)]
 
 if (length(coord_files_exist) == 0) {
@@ -156,6 +141,7 @@ if (length(coord_files_exist) == 0) {
   cat(sprintf("[INFO] Coordinate map: %d rows\n", nrow(coord_map)))
 
   make_bed <- function(candidates, label, outfile) {
+    candidates <- candidates[!startsWith(junc.id,"IR|")]
     if (nrow(candidates) == 0) {
       warning(sprintf("[WARN] No candidates for %s bed", label))
       return(invisible(NULL))
@@ -209,59 +195,11 @@ if (length(coord_files_exist) == 0) {
   # ALT Tier 1 bed -- tumour-specific immunogenic peptides
   alt_bed <- make_bed(
     alt_t1, "ALT Tier1",
-    paste0("immunogenic_peptides_", current_date, ".bed")
+    "immunogenic_peptides.bed"
   )
 
-  # WT Tier 1 bed -- native expressed-transcript immunopeptidome reference.
-  # These coordinates are emitted by Step 11b before peptide deduplication.
-  # Never use complete_list_all_mers here: it contains only NJ-associated
-  # transcripts and silently restricts the native reference to that subset.
-  if (nrow(wt_t1) > 0) {
-    wt_coord_files <- file.path(output_dir, paste0(
-      "2023_0812_wt_peptide_coordinate_map_",
-      c("08", "09", "10", "11"), "mers.tsv"
-    ))
-    wt_coord_files <- wt_coord_files[file.exists(wt_coord_files)]
+  # Native WT peptides are not assigned ALT junction/transcript coordinates.
 
-    if (length(wt_coord_files) == 0) {
-      warning(paste0(
-        "[WARN] No WT peptide coordinate maps found -- skipping WT bed. ",
-        "Rerun Step 11b to generate them."
-      ))
-    } else {
-      wt_coord <- rbindlist(lapply(wt_coord_files, fread),
-                            use.names = TRUE, fill = TRUE)
-      cat(sprintf("[INFO] WT coordinate map: %d rows | %d transcripts\n",
-                  nrow(wt_coord), uniqueN(wt_coord$enst.model)))
-
-      wt_unique <- unique(wt_t1[, .(peptide, allele)])
-      wt_joined <- merge(wt_unique, wt_coord, by = "peptide",
-                         all.x = TRUE, allow.cartesian = TRUE)
-      wt_joined <- wt_joined[!is.na(enst.model)]
-
-      if (nrow(wt_joined) == 0) {
-        warning("[WARN] No WT Tier 1 peptides matched the WT coordinate map")
-      } else {
-        # Collapse alleles per transcript + position + peptide
-        wt_bed <- wt_joined[, .(
-          HLA_ALLELES = paste(sort(unique(allele)), collapse = ",")
-        ), by = .(
-          ENST_ID  = enst.model,
-          AA_START = aa_start,
-          AA_END   = aa_end,
-          PEPTIDE  = peptide
-        )]
-        setorder(wt_bed, ENST_ID, AA_START)
-
-        wt_bed_file <- paste0("wt_native_immunogenic_peptides_", current_date, ".bed")
-        fwrite(wt_bed, file.path(output_dir, wt_bed_file),
-               sep = "\t", col.names = FALSE, quote = FALSE)
-        cat(sprintf("[INFO] WT bed: %d rows | %d peptides | %d transcripts -> %s\n",
-                    nrow(wt_bed), uniqueN(wt_bed$PEPTIDE),
-                    uniqueN(wt_bed$ENST_ID), wt_bed_file))
-      }
-    }
-  }
 }
 
 ###########################################################################
@@ -270,13 +208,27 @@ if (length(coord_files_exist) == 0) {
 
 cat("\n[STEP 4] Building sample x neoantigen matrix...\n")
 
-if (is.null(date_count)) {
+if (!count_available) {
   warning("[WARN] Count_Neojunctions file not found -- skipping matrix")
 } else {
-  count_file <- file.path(output_dir,
-                           paste0("Count_Neojunctions_", date_count, ".tsv"))
+  count_file <- file.path(Sys.getenv("STEP10_OUTPUT_DIR"), "Count_Neojunctions.tsv")
   count_neo  <- fread(count_file, na.strings = c("", "NA"))
   cat(sprintf("[INFO] Count NJ matrix: %d rows\n", nrow(count_neo)))
+
+  # IR presence is the final same-sample filter result, never a count of a
+  # spliced NJ at the same coordinates. Type-prefixed IDs prevent collisions.
+  if (any(startsWith(alt_t1$junc.id,"IR|"))) {
+    ir_support <- file.path(Sys.getenv("IR_PEPTIDE_OUTPUT_DIR",file.path(output_dir,"IR_peptides")),"IR_sample_models.tsv")
+    if (!file.exists(ir_support)) stop("Missing IR sample-model associations: ",ir_support)
+    z <- unique(fread(ir_support,select=c("junc.id","sample")))
+    z[,present:=1L]
+    ir_presence <- dcast(z,junc.id~sample,value.var="present",fill=0L)
+    clean_names <- sub("\\.$","",names(count_neo))
+    if(anyDuplicated(clean_names)) stop("Ambiguous NJ sample aliases")
+    setnames(count_neo,clean_names)
+    count_neo <- rbindlist(list(count_neo,ir_presence),use.names=TRUE,fill=TRUE)
+  }
+
 
   # Sample names from count matrix columns
   sample_names <- sub("\\.$", "", setdiff(colnames(count_neo), "junc.id"))
@@ -306,7 +258,7 @@ if (is.null(date_count)) {
     c("neo_id","peptide","junc.id","allele","concordance_tier",
       "combined_score","netmhcpan_EL_score","netmhcpan_EL_rank",
       "mhcflurry_affinity","mhcflurry_presentation_score",
-      "symbol","type","fs"),
+      "symbol","type","fs","event_id","event_type","enst.model","normal_filter_status"),
     colnames(alt_t1)
   )
   # Best row per neo_id for metadata
@@ -366,8 +318,8 @@ if (is.null(date_count)) {
   )
 
   # Join patient purity if available
-  patient_file <- file.path(output_dir,
-                             "Patient_List_Post_TumorPurity_Filter_0.60.txt")
+  patient_file <- file.path(Sys.getenv("STEP01_OUTPUT_DIR"),
+                             "Selected_Samples.tsv")
   if (file.exists(patient_file)) {
     patient_list <- fread(patient_file)
     sample_summary <- merge(sample_summary, patient_list,
@@ -376,13 +328,13 @@ if (is.null(date_count)) {
 
   # Write matrix outputs
   fwrite(neo_matrix,     file.path(output_dir,
-    paste0("top_neoantigens_matrix_",     current_date, ".tsv")), sep="\t")
+    "top_neoantigens_matrix.tsv"), sep="\t")
   fwrite(neo_long,       file.path(output_dir,
-    paste0("top_neoantigens_long_",       current_date, ".tsv")), sep="\t")
+    "top_neoantigens_long.tsv"), sep="\t")
   fwrite(hla_summary,    file.path(output_dir,
-    paste0("hla_alleles_summary_",        current_date, ".tsv")), sep="\t")
+    "hla_alleles_summary.tsv"), sep="\t")
   fwrite(sample_summary, file.path(output_dir,
-    paste0("sample_neoantigen_summary_",  current_date, ".tsv")), sep="\t")
+    "sample_neoantigen_summary.tsv"), sep="\t")
 
   cat(sprintf("[INFO] Matrix written: %d rows\n",     nrow(neo_matrix)))
   cat(sprintf("[INFO] Long written:   %d rows\n",     nrow(neo_long)))
@@ -400,7 +352,7 @@ cat("\n[STEP 5] Generating figures...\n")
 hla_alleles  <- sort(unique(alt_t1$allele))
 n_hla        <- length(hla_alleles)
 hla_cols     <- if (n_hla <= 12) {
-  setNames(brewer.pal(max(3, n_hla), "Set3"), hla_alleles)
+  setNames(brewer.pal(max(3, n_hla), "Set3")[seq_len(n_hla)], hla_alleles)
 } else {
   setNames(colorRampPalette(brewer.pal(12, "Set3"))(n_hla), hla_alleles)
 }
@@ -429,7 +381,7 @@ if ("fs" %in% colnames(alt_t1) && nrow(alt_t1) > 0) {
     guides(colour = guide_legend(ncol = 2, title = "HLA Allele"))
 
   save_pdf(p_fs_jitter,
-           paste0("figure_15d_tier1_fs_if_jitter_", current_date, ".pdf"))
+           "figure_15d_tier1_fs_if_jitter.pdf")
 
   p_fs_box <- ggplot(df_fs,
                       aes(x = allele, y = combined_score, fill = fs_label)) +
@@ -442,7 +394,7 @@ if ("fs" %in% colnames(alt_t1) && nrow(alt_t1) > 0) {
     theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 8))
 
   save_pdf(p_fs_box,
-           paste0("figure_15d_tier1_fs_if_boxplot_", current_date, ".pdf"),
+           "figure_15d_tier1_fs_if_boxplot.pdf",
            w = max(10, n_hla * 0.4))
 }
 
@@ -466,7 +418,7 @@ if ("type" %in% colnames(alt_t1) && nrow(alt_t1) > 0) {
     guides(colour = guide_legend(ncol = 2, title = "HLA Allele"))
 
   save_pdf(p_type_jitter,
-           paste0("figure_15d_tier1_splice_type_jitter_", current_date, ".pdf"),
+           "figure_15d_tier1_splice_type_jitter.pdf",
            w = 13)
 }
 
@@ -487,13 +439,13 @@ if (exists("hla_summary") && nrow(hla_summary) > 0) {
           legend.position = "none")
 
   save_pdf(p_hla,
-           paste0("figure_15d_tier1_hla_summary_", current_date, ".pdf"),
+           "figure_15d_tier1_hla_summary.pdf",
            w = max(10, n_hla * 0.35))
 }
 
 # --- Figure 4: Sample neoantigen counts ---
 if (exists("sample_summary") && nrow(sample_summary) > 0) {
-  fill_var <- if ("purity" %in% colnames(sample_summary)) "purity" else NULL
+  fill_var <- if ("purity" %in% colnames(sample_summary) && any(is.finite(sample_summary$purity))) "purity" else NULL
 
   # Build sample plot -- colour by purity if available, plain fill otherwise
   if (!is.null(fill_var)) {
@@ -518,7 +470,7 @@ if (exists("sample_summary") && nrow(sample_summary) > 0) {
   }
 
   save_pdf(p_sample,
-           paste0("figure_15d_tier1_sample_summary_", current_date, ".pdf"),
+           "figure_15d_tier1_sample_summary.pdf",
            w = 14)
 }
 

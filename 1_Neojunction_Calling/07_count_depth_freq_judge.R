@@ -26,42 +26,66 @@ library(conflicted)  # Handle conflicts
 conflict_prefer("filter", "dplyr")
 
 # Initialize log file for progress (clears it first)
-log_file <- file.path(Sys.getenv("OUTPUT_DIR"), "step7_progress.log")
+log_file <- file.path(Sys.getenv("STEP07_OUTPUT_DIR"), "step7_progress.log")
 cat("", file = log_file)  # Clear/Initialize the file
 
 # Establish Directories ---------------------------------------------------
 
-directory_out.step01 <- Sys.getenv("STEP01_OUTPUT_DIR", Sys.getenv("OUTPUT_DIR"))
-directory_out.step06 <- Sys.getenv("STEP06_OUTPUT_DIR", Sys.getenv("OUTPUT_DIR"))
-directory_out        <- Sys.getenv("OUTPUT_DIR")
+directory_out.step01 <- Sys.getenv("STEP01_OUTPUT_DIR", Sys.getenv("STEP07_OUTPUT_DIR"))
+directory_out.step06 <- Sys.getenv("STEP06_OUTPUT_DIR", Sys.getenv("STEP07_OUTPUT_DIR"))
+directory_out        <- Sys.getenv("STEP07_OUTPUT_DIR")
 
 # Load Files --------------------------------------------------------------
 
 # From Step 1: Patient/Sample List (Tumor Purity >= MIN_PURITY) - fixed formatting to "0.60"
-current_date  <- format(Sys.Date(), "%Y%m%d")
 purity_thresh <- as.numeric(Sys.getenv("MIN_PURITY", unset = "0.60"))
-filename_tcga <- paste0("Patient_List_Post_TumorPurity_Filter_", format(purity_thresh, nsmall = 2), ".txt")
-full_path_tcga <- file.path(directory_out.step01, filename_tcga)
-if (!file.exists(full_path_tcga)) {
-  stop("[ERROR] File does not exist: ", full_path_tcga, ". Check directory_out.step01 and if Step 1 ran successfully.")
+filename_cohort <- "Selected_Samples.tsv"
+full_path_cohort <- file.path(directory_out.step01, filename_cohort)
+if (!file.exists(full_path_cohort)) {
+  stop("[ERROR] File does not exist: ", full_path_cohort, ". Check directory_out.step01 and if Step 1 ran successfully.")
 }
-dataframe_tcga <- fread(full_path_tcga)  # sample_id + purity expected
+dataframe_cohort <- fread(full_path_cohort)  # sample_id + purity expected
 
-# From Step 6: SJ Overlap Table
-filename_overlap.table <- paste0("SJ_Overlap_Table_", current_date, ".tsv")
-full_path_overlap <- file.path(directory_out.step06, filename_overlap.table)
-if (!file.exists(full_path_overlap)) {
-  stop("[ERROR] File does not exist: ", full_path_overlap, ". Check directory_out.step06 and if Step 6 ran successfully.")
+# From Step 6: SJ Overlap Table (dynamic detection - detect latest)
+overlap_files <- list.files(directory_out.step06,
+                            pattern = "^SJ_Overlap_Table\\.tsv$",
+                            full.names = TRUE)
+if (length(overlap_files) == 0) {
+  stop("[ERROR] No SJ_Overlap_Table_*.tsv found in ", directory_out.step06)
 }
+overlap_files <- overlap_files[order(file.info(overlap_files)$mtime, decreasing = TRUE)]
+full_path_overlap <- overlap_files[1]
 dataframe_overlap.table <- fread(full_path_overlap)  # As data.table
-
-# From Step 6: SJ Count Table
-filename_count.table <- paste0("SJ_Count_Table_SJ.out.tab_Retained_", current_date, ".tsv")
-full_path_count <- file.path(directory_out.step06, filename_count.table)
-if (!file.exists(full_path_count)) {
-  stop("[ERROR] File does not exist: ", full_path_count, ". Check directory_out.step06 and if Step 6 ran successfully.")
+# Repeated transcript annotations can produce the same candidate/comparator pair.
+# Each candidate must be counted once, regardless of the number of annotations.
+dataframe_overlap.table <- unique(dataframe_overlap.table, by = c("junc.id", "junc.id.overlap"))
+if (anyDuplicated(dataframe_overlap.table$junc.id)) {
+  stop("Step 06 returned multiple comparison junctions for a candidate")
 }
+
+# From Step 6: SJ Count Table (dynamic detection - detect latest)
+count_files <- list.files(directory_out.step06,
+                         pattern = "^SJ_Count_Table_SJ\\.out\\.tab_Retained\\.tsv$",
+                         full.names = TRUE)
+if (length(count_files) == 0) {
+  stop("[ERROR] No SJ_Count_Table_SJ.out.tab_Retained_*.tsv found in ", directory_out.step06)
+}
+count_files <- count_files[order(file.info(count_files)$mtime, decreasing = TRUE)]
+full_path_count <- count_files[1]
 dataframe_count.table <- fread(full_path_count)  # As data.table
+if (anyDuplicated(dataframe_count.table$junc.id)) {
+  stop("Step 06 count table has duplicate junction IDs")
+}
+
+# Stop if a stale Step 06 table contains samples outside the Step 01 selection.
+selected_samples <- trimws(readLines(Sys.getenv("SELECTED_SAMPLES_TXT")))
+count_samples <- sub("\\.+$", "", setdiff(names(dataframe_count.table), "junc.id"))
+if (!length(selected_samples) || anyDuplicated(selected_samples) ||
+    anyDuplicated(count_samples) || !setequal(count_samples, selected_samples)) {
+  stop("Step 06 count columns do not match Step 01. Rerun Step 06.",
+       " Unexpected: ", paste(setdiff(count_samples, selected_samples), collapse = ", "),
+       ". Missing: ", paste(setdiff(selected_samples, count_samples), collapse = ", "))
+}
 
 ###########################################################################
 #  Step 1: Obtain the Count | Depth | Freq | Judge Tables -----------------
@@ -128,17 +152,10 @@ cat(paste0("[MAIN] ", Sys.time(), " - Parallel processing complete. Combining re
 # Now combine the list of res.i into final tables (batch pivot)
 res_all <- rbindlist(res_list)
 
-# **KEY FIX**: Aggregate duplicates before pivoting to ensure unique (junc.id, case) combinations
-cat(paste0("[MAIN] ", Sys.time(), " - Aggregating duplicates before pivoting...\n"), file = log_file, append = TRUE)
-res_all <- res_all %>%
-  group_by(junc.id, case) %>%
-  summarise(
-    count = sum(count, na.rm = TRUE),
-    depth = sum(depth, na.rm = TRUE), 
-    freq  = mean(freq, na.rm = TRUE),
-    judge = as.integer(mean(judge, na.rm = TRUE) >= 0.5),  # majority vote for binary judge
-    .groups = 'drop'
-  )
+# A count row already represents all STAR reads for this junction and sample.
+if (anyDuplicated(res_all, by = c("junc.id", "case"))) {
+  stop("Step 07 produced duplicate junction/sample counts")
+}
 
 count <- res_all %>% select(junc.id, case, count) %>% pivot_wider(names_from = case, values_from = count)
 depth <- res_all %>% select(junc.id, case, depth) %>% pivot_wider(names_from = case, values_from = depth)
@@ -149,19 +166,19 @@ RUNTIME <- proc.time() - start.time
 print(RUNTIME)
 
 # Export files without PSR filter
-filename_raw_count <- paste0("Raw_Count_Table_", current_date, ".tsv")
+filename_raw_count <- "Raw_Count_Table.tsv"
 full_path_raw_count <- file.path(directory_out, filename_raw_count)
 fwrite(count, full_path_raw_count, sep = "\t", na = "NA", col.names = TRUE, quote = FALSE)
 
-filename_raw_depth <- paste0("Raw_Depth_Table_", current_date, ".tsv")
+filename_raw_depth <- "Raw_Depth_Table.tsv"
 full_path_raw_depth <- file.path(directory_out, filename_raw_depth)
 fwrite(depth, full_path_raw_depth, sep = "\t", na = "NA", col.names = TRUE, quote = FALSE)
 
-filename_raw_freq <- paste0("Raw_Freq_Table_", current_date, ".tsv")
+filename_raw_freq <- "Raw_Freq_Table.tsv"
 full_path_raw_freq <- file.path(directory_out, filename_raw_freq)
 fwrite(freq, full_path_raw_freq, sep = "\t", na = "NA", col.names = TRUE, quote = FALSE)
 
-filename_raw_judge <- paste0("Raw_Judge_Table_", current_date, ".tsv")
+filename_raw_judge <- "Raw_Judge_Table.tsv"
 full_path_raw_judge <- file.path(directory_out, filename_raw_judge)
 fwrite(judge, full_path_raw_judge, sep = "\t", na = "NA", col.names = TRUE, quote = FALSE)
 
@@ -175,9 +192,9 @@ judge_cols      <- setdiff(colnames(judge), "junc.id")
 judge_cols_norm <- sub("\\.+$", "", trimws(judge_cols))  # strip trailing dots
 
 # Choose patient list column: prefer "case" if present, else "sample_id"
-case_col <- if ("case" %in% names(dataframe_tcga)) "case" else if ("sample_id" %in% names(dataframe_tcga)) "sample_id" else stop("[ERROR] Neither case nor sample_id present in patient list.")
+case_col <- if ("case" %in% names(dataframe_cohort)) "case" else if ("sample_id" %in% names(dataframe_cohort)) "sample_id" else stop("[ERROR] Neither case nor sample_id present in patient list.")
 
-patient_ids      <- trimws(dataframe_tcga[[case_col]])
+patient_ids      <- trimws(dataframe_cohort[[case_col]])
 patient_ids_norm <- sub("\\.+$", "", patient_ids)
 
 # Overlap on normalized space, then map back to exact judge column names
@@ -193,11 +210,11 @@ message("[DEBUG] Using patient column: ", case_col,
         " | CASES used (judge columns): ", length(CASES_JUDGE))
 # --- end ID normalization block ---
 
-# 2a. Prepare a list of all disease subtypes (General list - adapted to Hartwig "all")
+# 2a. Prepare a list of all disease subtypes (General list - adapted to cohort "all")
 cases <- list(CASES_JUDGE)
 names(cases) <- c("all")
 
-# Depending on which project is being studied - simplified to one project for Hartwig
+# Depending on which project is being studied - simplified to one project for cohort
 list_project   <- list(cases)
 list_judge.all <- list(judge.all_cases = NULL)
 
@@ -243,7 +260,7 @@ judge.all_cases <- list_judge.all[[1]] %>%
 # This added variable contains all NJs regardless of PSR threshold
 judge.all_cases_allnjs <- list_judge.all[[1]]
 judge.all_cases_allnjs <- judge.all_cases_allnjs %>% mutate(max = apply(select(., -junc.id), 1, max))
-filename_psr_all <- paste0("PSR_All_NJs_", current_date, ".tsv")
+filename_psr_all <- "PSR_All_NJs.tsv"
 full_path_psr_all <- file.path(directory_out, filename_psr_all)
 write_tsv(judge.all_cases_allnjs, full_path_psr_all, na = "NA", col_names = TRUE, quote_escape = "double")
 
@@ -251,7 +268,7 @@ write_tsv(judge.all_cases_allnjs, full_path_psr_all, na = "NA", col_names = TRUE
 #  Step 3: Generate the Final Count, Depth, Freq, Judge, and Overlap Tables
 ###########################################################################
 
-# Generate the Tables (simplified to one project for Hartwig)
+# Generate the Tables (simplified to one project for cohort)
 dataframe_count.pass  <- count %>%  semi_join(judge.all_cases, by = "junc.id")
 dataframe_depth.pass  <- depth %>%  semi_join(judge.all_cases, by = "junc.id")
 dataframe_freq.pass   <- freq  %>%  semi_join(judge.all_cases, by = "junc.id")
@@ -269,26 +286,26 @@ print(anyNA(dataframe_judge.pass))
 ###########################################################################
 
 # Export Tables
-filename_count <- paste0("Count_Table_Retained_and_Passed_Junctions_", current_date, ".tsv")
+filename_count <- "Count_Table_Retained_and_Passed_Junctions.tsv"
 full_path_count <- file.path(directory_out, filename_count)
 write_tsv(dataframe_count.pass, full_path_count, na = "NA", col_names = TRUE, quote_escape = "double")
 
-filename_depth <- paste0("Depth_Table_Retained_and_Passed_Junctions_", current_date, ".tsv")
+filename_depth <- "Depth_Table_Retained_and_Passed_Junctions.tsv"
 full_path_depth <- file.path(directory_out, filename_depth)
 write_tsv(dataframe_depth.pass, full_path_depth, na = "NA", col_names = TRUE, quote_escape = "double")
 
-filename_freq <- paste0("Freq_Table_Retained_and_Passed_Junctions_", current_date, ".tsv")
+filename_freq <- "Freq_Table_Retained_and_Passed_Junctions.tsv"
 full_path_freq <- file.path(directory_out, filename_freq)
 write_tsv(dataframe_freq.pass, full_path_freq, na = "NA", col_names = TRUE, quote_escape = "double")
 
-filename_judge <- paste0("Judgement_Table_Retained_and_Passed_Junctions_", current_date, ".tsv")
+filename_judge <- "Judgement_Table_Retained_and_Passed_Junctions.tsv"
 full_path_judge <- file.path(directory_out, filename_judge)
 write_tsv(dataframe_judge.pass, full_path_judge, na = "NA", col_names = TRUE, quote_escape = "double")
 
-filename_judge_all <- paste0("PSR_Table_", current_date, ".tsv")
+filename_judge_all <- "PSR_Table.tsv"
 full_path_judge_all <- file.path(directory_out, filename_judge_all)
 write_tsv(judge.all_cases, full_path_judge_all, na = "NA", col_names = TRUE, quote_escape = "double")
 
-filename_overlap <- paste0("Overlap_Table_Retained_and_Passed_Junctions_", current_date, ".tsv")
+filename_overlap <- "Overlap_Table_Retained_and_Passed_Junctions.tsv"
 full_path_overlap <- file.path(directory_out, filename_overlap)
 write_tsv(dataframe_overlap.table.pass, full_path_overlap, na = "NA", col_names = TRUE, quote_escape = "double")

@@ -21,31 +21,31 @@ library(ggsci)
 library(data.table)  # For faster file reading
 
 input_dir <- Sys.getenv("INPUT_DIR")
-output_dir <- Sys.getenv("OUTPUT_DIR")
+output_dir <- Sys.getenv("STEP05_OUTPUT_DIR")
 
-# Directory for SJ RNA-seq data (from config, e.g., STAR_SJ_DIR for all Hartwig samples)
+# Directory for SJ RNA-seq data (from config, e.g., STAR_SJ_DIR for all cohort samples)
 directory_sj <- Sys.getenv("STAR_SJ_DIR")
 
 # Load Files --------------------------------------------------------------
 
 # Splicing Junction Coordinates (Raw)
-filename_sj <- "sjdbList.fromGTF.out.tab"
-filename_sj_full <- file.path(input_dir, filename_sj)
+filename_sj <- Sys.getenv("STAR_ANNOTATED_SJ_FILE")
+filename_sj_full <- filename_sj
 message("[INFO] Using SJ file: ", filename_sj_full)
 dataframe_sj <- fread(filename_sj_full, header = FALSE)
 setnames(dataframe_sj, old = 1:4, new = c("chr", "int.start", "int.end", "strand"))
 
 # Patient List (From Step 1) Samples with a Tumor Purity >= MIN_PURITY
 purity_thresh <- as.numeric(Sys.getenv("MIN_PURITY", unset = "0.60"))
-filename_tcga <- file.path(output_dir, paste0("Patient_List_Post_TumorPurity_Filter_", format(purity_thresh, nsmall = 2), ".txt"))
-dataframe_tcga <- fread(filename_tcga, colClasses = list(character = "sample_id")) %>% rename(case = sample_id)  # Standardize
+filename_cohort <- file.path(output_dir, "Selected_Samples.tsv")
+dataframe_cohort <- fread(filename_cohort, colClasses = list(character = "sample_id")) %>% rename(case = sample_id)  # Standardize
 
 # GTF File - (From Step 3) Protein-Coding Transcripts with Median TPM >= MIN_TPM
 tpm_thresh <- as.numeric(Sys.getenv("MIN_TPM", unset = "10"))
-filename_gtf <- file.path(output_dir, paste0("GTF_ProteinCoding_Filter", tpm_thresh, "_", format(Sys.Date(), "%Y%m%d"), ".tsv"))
+filename_gtf <- file.path(output_dir, paste0("GTF_ProteinCoding_Filter", tpm_thresh, ".tsv"))
 dataframe_gtf <- fread(filename_gtf, colClasses = list(character = "chr"))
 
-head(dataframe_tcga, 3) %>% print()
+head(dataframe_cohort, 3) %>% print()
 
 ###########################################################################
 #  Step 1: Rename the Columns of the SJ Coordinates Table -----------------
@@ -69,7 +69,7 @@ list_sj <- list()
 # Initialize dataframe_combined as empty to avoid "not found" error if no files
 dataframe_combined <- tibble(chr = character(), int.start = numeric(), int.end = numeric(), strand = character(), junc.id = character())
 
-# Set to SJ directory (single for Hartwig; add more to list if needed)
+# Set to SJ directory (single for cohort; add more to list if needed)
 groups_dirs <- list(directory_sj)
 
 for (i in seq_along(groups_dirs)) {
@@ -78,7 +78,7 @@ for (i in seq_along(groups_dirs)) {
   # 1. Find all potential SJ files and extract sample IDs for matching
   all_files <- list.files(pattern = "\\.SJ\\.out\\.tab$")  # Assume standard STAR naming
   sample_ids <- gsub("\\.SJ\\.out\\.tab$", "", all_files)
-  matching_indices <- sample_ids %in% dataframe_tcga$case
+  matching_indices <- sample_ids %in% dataframe_cohort$case
   list_rnaseq.files <- all_files[matching_indices]
   
   if (length(list_rnaseq.files) == 0) {
@@ -128,7 +128,7 @@ print(RUNTIME)
 
 setwd(output_dir)
 
-filename_output.sj.filtered <- paste0("SJ_List_NonAnnotated_Candidates_Protein_Coding_", format(Sys.Date(), "%Y%m%d"), ".tsv")
+filename_output.sj.filtered <- "SJ_List_NonAnnotated_Candidates_Protein_Coding.tsv"
 write_tsv(dataframe_combined, filename_output.sj.filtered, na = "NA", col_names = TRUE, quote_escape = "double")
 
 # Part B - Purpose: Further filter for protein-coding and PSR >= MIN_SAMPLES_PCT
@@ -190,11 +190,11 @@ dataframe_sj.count <- dataframe_sj.filtered %>%
 # 2. Filter for the count data using the junction IDs and cross analyzing it with the sample SJ files
 start.time <- proc.time()
 
-# Use single SJ directory for Hartwig
+# Use single SJ directory for cohort
 setwd(directory_sj)
 all_files <- list.files(pattern = "\\.SJ\\.out\\.tab$")
 sample_ids <- gsub("\\.SJ\\.out\\.tab$", "", all_files)
-matching_indices <- sample_ids %in% dataframe_tcga$case
+matching_indices <- sample_ids %in% dataframe_cohort$case
 list_rnaseq.files <- all_files[matching_indices]
 
 if (length(list_rnaseq.files) == 0) {
@@ -234,8 +234,8 @@ dataframe_sj.count.warp <- dataframe_sj.count %>%
   select(-count)
 
 # 2. Filter for functions with a minimum read count >= 10 in at least MIN_SAMPLES_PCT within each group
-# Generalized to "all" group (add more if dataframe_tcga has metadata columns)
-case_groups <- list(all = dataframe_tcga$case)
+# Generalized to "all" group (add more if dataframe_cohort has metadata columns)
+case_groups <- list(all = dataframe_cohort$case)
 
 dataframe_sj.psr <- NULL
 
@@ -281,10 +281,10 @@ table(dataframe_sj.psr$retain) %>% print()
 
 setwd(output_dir)
 
-filename_output.sj.filtered <- paste0("SJ_List_NonAnnotated_Candidates_Protein_Coding_", format(Sys.Date(), "%Y%m%d"), ".tsv")
+filename_output.sj.filtered <- "SJ_List_NonAnnotated_Candidates_Protein_Coding.tsv"
 write_tsv(dataframe_sj.filtered, filename_output.sj.filtered, na = "NA", col_names = TRUE, quote_escape = "double")  # Fixed to write the protein-coding filtered version
 
-filename_output.sj.psr <- paste0("SJ_List_NonAnnotated_ProteinCoding_PSR_", format(Sys.Date(), "%Y%m%d"), ".tsv")
+filename_output.sj.psr <- "SJ_List_NonAnnotated_ProteinCoding_PSR.tsv"
 write_tsv(dataframe_sj.psr.retained, filename_output.sj.psr, na = "NA", col_names = TRUE, quote_escape = "double")
 
 message("[INFO] Written filtered SJ to: ", filename_output.sj.filtered)
