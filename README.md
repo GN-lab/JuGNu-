@@ -1,9 +1,13 @@
 # JuGNu
 
-JuGNu is a Bash/Slurm pipeline. Run nf-core/rnaseq and HLA typing separately.
-It consumes completed RNA-seq outputs, not FASTQ files.
+JuGNu (Junction-guided Neoantigen Uncoverer) is an automated Bash and Slurm pipeline that identifies neojunctions and retained introns from processed bulk RNA-seq data and prioritises the resulting neopeptides for predicted HLA class I presentation. Phase 1 uses STAR SJ.out.tab files, aligned BAMs and Salmon transcript abundances to detect and filter events, reconstruct coding sequences and generate candidate peptides 8–11 amino acids long. Phase 2 uses sample HLA types from OptiType to score peptides with NetMHCpan and MHCflurry and link each prioritised candidate to its source event, HLA allele and supporting samples.
 
-## Which file should a user edit?
+<img width="17500" height="9843" alt="JUGNU_Pipeline_Cartoon" src="https://github.com/user-attachments/assets/f5ae4b66-1528-4eae-ab4e-ebd076e075e6" />
+
+## JuGNu pipeline subway-
+
+<img width="4667" height="2730" alt="jugnu_subway_workflow_page1" src="https://github.com/user-attachments/assets/0494ceaf-c7e1-4493-8ea7-41c753ffaa7c" />
+
 
 **Edit the small `config.sh` inside your cohort folder.**
 
