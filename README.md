@@ -4,6 +4,7 @@ JuGNu (Junction-guided Neoantigen Uncoverer) is a pipeline that identifies neo-j
 
 <img width="17500" height="9843" alt="JUGNU_Pipeline_Cartoon" src="https://github.com/user-attachments/assets/cd62e640-817e-4f60-bd31-3f272f439651" />
 
+
 JuGNu is an automated Bash and Slurm pipeline:-
 
 - **Phase 1 (01–12)** detects neojunctions and retained introns, reconstructs coding
