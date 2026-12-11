@@ -8,7 +8,7 @@ JuGNu is an automated Bash and Slurm pipeline:-
 
 - **Phase 1 (01–12)** detects neojunctions and retained introns, reconstructs coding
   sequences and generates candidate 8–11-mers.
-- **Phase 2 (13–15d)** predicts HLA class I binding and presentation with NetMHCpan
+- **Phase 2 (13–15d)** predicts HLA class I binding and presentation neo-antigens with NetMHCpan
   and MHCflurry, compares their scores and maps candidates to their source events.
 
 <img width="4667" height="2730" alt="jugnu_subway_workflow_page1" src="https://github.com/user-attachments/assets/25159277-b252-434a-93e2-5aa42dd858e4" />
