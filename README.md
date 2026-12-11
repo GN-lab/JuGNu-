@@ -68,3 +68,4 @@ Each cohort has its own `results/` directory.
 | `results/phase1/` | Neojunction and retained-intron calls, reconstructed sequences and candidate n-mers |
 | `results/phase2/` | HLA predictions, concordance tables and, when Tier 1 neojunction peptides are present, a transcript-coordinate BED |
 | `results/logs/` | Master log, input preparation log and per-step Slurm logs |
+
