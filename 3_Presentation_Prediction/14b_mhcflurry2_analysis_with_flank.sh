@@ -1,18 +1,17 @@
 #!/bin/bash
-# SLURM directives (submit with sbatch this_script.slurm)
-#SBATCH --job-name=mhcflurry_gpu
-#SBATCH --partition=gpu  # or 'gpu' if preferred
+# Standalone CPU defaults. Use the JuGNu launcher to select the configured backend.
+#SBATCH --job-name=mhcflurry
+#SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=4  # Match partition limits
-#SBATCH --mem-per-cpu=13600
-#SBATCH --gpus-per-node=1  # Request 1 GPU
-#SBATCH --time=7-00:00:00  # 7 days max
+#SBATCH --cpus-per-task=16
+#SBATCH --mem-per-cpu=8042
+#SBATCH --time=48:00:00
 #SBATCH --output=mhcflurry_%j.out
 #SBATCH --error=mhcflurry_%j.err
 
 set -euo pipefail
-# Title: Step 14: MHCFlurry 2.0 Analysis (GPU-Enabled)
+# Title: Step 14b: MHCflurry 2.0 Analysis
 # November 24, 2025 | Gaurav Raichand | The Institute of Cancer Research
 
 # Purpose: MHCFlurry 2.0 allows us to assess protein processing likelihoods for the peptides we 
@@ -23,76 +22,23 @@ set -euo pipefail
 #       give a composite "presentation score".
 
 source "${WORKDIR}/settings.sh"
-source "${CONDA_INIT}"
-[[ -z "${MAMBA_MODULE}" ]] || module load "${MAMBA_MODULE}"
-[[ -z "${CUDA_MODULE}" ]] || module load "${CUDA_MODULE}"
-
-################################################################
-# 0. (DISABLED) Install MHCFlurry environment and models
-#    Kept for future re-install; currently commented via here-doc
-################################################################
-
-: <<'INSTALL_MHCFLURRY'
-# Optional: clean any previous env to avoid PATH/TensorFlow conflicts (non-fatal if not present)
-conda deactivate || true
-mamba env remove -n mhcflurry-env -y || true
-
-# Configure channels with strict priority for reliable Bioconda resolution on HPC
-conda config --add channels conda-forge
-conda config --add channels bioconda
-conda config --add channels nvidia  # For any needed CUDA fallbacks
-conda config --set channel_priority strict
-
-# Switch to classic solver to resolve libmamba strict priority warnings
-conda config --set solver classic
-
-# Disable mamba's low-speed download timeout (common on proxies/slow HPC networks)
-export MAMBA_NO_LOW_SPEED_LIMIT=1
-
-# Create base env with MHCflurry (no explicit CUDA here—handled by pip below)
-mamba create -n mhcflurry-env -c conda-forge -c bioconda -y python=3.10 mhcflurry=2.1.5
-conda activate "${MHCFLURRY_CONDA_ENV}"
-
-# Install TensorFlow with GPU support via pip (auto-resolves CUDA/cuDNN)
-pip install --upgrade pip
-pip install tensorflow[and-cuda] nvidia-cudnn-cu12  # Explicit cuDNN for CUDA 12.x
-
-# Enable TensorFlow GPU memory growth (prevents full allocation) and test
-python - <<'EOF'
-import tensorflow as tf
-print("TensorFlow version:", tf.__version__)
-gpus = tf.config.list_physical_devices('GPU')
-if gpus:
-    try:
-        for gpu in gpus:
-            tf.config.experimental.set_memory_growth(gpu, True)
-        logical_gpus = tf.config.list_logical_devices('GPU')
-        print(len(gpus), "Physical GPUs,", len(logical_gpus), "Logical GPUs")
-    except RuntimeError as e:
-        print(e)
-else:
-    print("No GPUs detected—check setup.")
-EOF
-
-# Download datasets and trained models (run once—fetches ~1GB of data)
-mhcflurry-downloads fetch
-
-################################################################
-# 1. Download MHCFlurry models (specific to presentation if needed)
-################################################################
-
-# models_class1_presentation is usually what we need as the presentation predictor includes
-# a peptide/MHC I binding affinity predictor and an antigen processing predictor
-mhcflurry-downloads fetch models_class1_presentation
-mhcflurry-downloads path models_class1_presentation  # This gets the path to the downloaded files
-INSTALL_MHCFLURRY
-
-################################################################
-# 0b. Runtime: activate existing env and check OUTPUT_DIR
-################################################################
-
-conda deactivate || true
-conda activate "${MHCFLURRY_CONDA_ENV}"
+source "${WORKDIR}/scripts/mhcflurry_runtime.sh"
+case "$MHCFLURRY_DEVICE" in
+  cpu)
+    export CUDA_VISIBLE_DEVICES=""
+    export TF_NUM_INTRAOP_THREADS="${TF_NUM_INTRAOP_THREADS:-${SLURM_CPUS_PER_TASK:-1}}"
+    export TF_NUM_INTEROP_THREADS="${TF_NUM_INTEROP_THREADS:-1}"
+    ;;
+  gpu)
+    [[ -z "${CUDA_MODULE}" ]] || module load "${CUDA_MODULE}"
+    ;;
+  *)
+    echo "[ERROR] Set MHCFLURRY_DEVICE to cpu or gpu in settings.sh." >&2
+    exit 1
+    ;;
+esac
+echo "[INFO] MHCflurry inference device: $MHCFLURRY_DEVICE"
+activate_mhcflurry_runtime
 
 # Require OUTPUT_DIR (and thus STEP14_OUTPUT_DIR via settings.sh) to be set
 : "${OUTPUT_DIR:?OUTPUT_DIR is not set. Please source settings.sh before sbatch.}"
