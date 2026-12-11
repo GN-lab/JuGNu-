@@ -1,0 +1,5 @@
+/references/*
+!/references/README.md
+/tools/netMHCpan-4.2/
+/.mhcflurry-runtime/
+/.mhcflurry-runtime.lock

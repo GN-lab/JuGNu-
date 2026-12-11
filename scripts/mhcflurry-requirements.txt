@@ -1,0 +1,13 @@
+# MHCflurry and the matched TensorFlow/Keras stack from the successful SSNIP runs.
+mhcflurry==2.1.5
+tensorflow[and-cuda]==2.20.0
+tf-keras==2.20.1
+keras==3.11.3
+numpy==2.2.6
+pandas==2.3.2
+protobuf==6.32.1
+scikit-learn==1.7.2
+scipy==1.15.3
+mhcgnomes==1.8.6
+# MHCflurry 2.1.5 still imports pkg_resources.
+setuptools==80.9.0

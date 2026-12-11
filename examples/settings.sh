@@ -30,11 +30,17 @@ export IRFINDER_CLI_STYLE="${IRFINDER_CLI_STYLE:-auto}"
 # Optional STAR override. The default uses STAR from the IRFinder environment.
 # export IRFINDER_STAR_BIN="/path/to/STAR"
 
-# Phase 2 tools. Point at the NetMHCpan executable and an installed MHCflurry environment.
-# Prepare the MHCflurry presentation model files once under the account running the jobs.
-export NETMHCPAN_BIN="${NETMHCPAN_BIN:-/shared/your-group/tools/netMHCpan/netMHCpan}"
+# Phase 2 tools. Point at the NetMHCpan executable and configure any MHCflurry overrides.
+export NETMHCPAN_BIN="${NETMHCPAN_BIN:-${WORKDIR}/tools/netMHCpan-4.2/netMHCpan}"
 export NETMHCPAN_INSTALL_DIR="${NETMHCPAN_INSTALL_DIR:-$(dirname "${NETMHCPAN_BIN}")}"
-export MHCFLURRY_CONDA_ENV="${MHCFLURRY_CONDA_ENV:-mhcflurry-env}"
+# Leave the Conda override empty to use JuGNu's pinned MHCflurry runtime.
+export MHCFLURRY_CONDA_ENV="${MHCFLURRY_CONDA_ENV:-}"
+export MHCFLURRY_VENV="${MHCFLURRY_VENV:-${WORKDIR}/.mhcflurry-runtime}"
+# Use cpu by default. Set gpu on a cluster with a compatible CUDA device.
+export MHCFLURRY_DEVICE="${MHCFLURRY_DEVICE:-cpu}"
+
+# Shared model cache. Phase 2 downloads the compatible presentation bundle if needed.
+export MHCFLURRY_DATA_DIR="${MHCFLURRY_DATA_DIR:-${REFERENCE_DIR}/mhcflurry}"
 
 # Cluster module names. Use an empty value for a module supplied by your environment.
 export MAMBA_MODULE="${MAMBA_MODULE-Mamba/23.1.0-0}"
