@@ -1,5 +1,6 @@
 # JuGNu
 
+JuGNu (Junction-guided Neoantigen Uncoverer) is an automated Bash and Slurm pipeline that identifies neojunctions and retained introns from processed bulk RNA-seq data and prioritises the resulting neopeptides for predicted HLA class I presentation. Phase 1 uses STAR SJ.out.tab files, aligned BAMs and Salmon transcript abundances to detect and filter events, reconstruct coding sequences and generate candidate peptides 8–11 amino acids long. Phase 2 uses sample HLA types from OptiType to score peptides with NetMHCpan and MHCflurry and link each prioritised candidate to its source event, HLA allele and supporting samples.
 
 <img width="17500" height="9843" alt="JUGNU_Pipeline_Cartoon" src="https://github.com/user-attachments/assets/cd62e640-817e-4f60-bd31-3f272f439651" />
 
@@ -48,9 +49,10 @@ samples when purity is omitted.
 From the JuGNu installation directory, check the inputs and launch either phase.
 
 ~~~bash
-bash run_jugnu.sh --cohort my_cohort -phase1 --check
-bash run_jugnu.sh --cohort my_cohort -phase1
-bash run_jugnu.sh --cohort my_cohort -phase2
+sbatch run_jugnu.sh --check
+sbatch run_jugnu.sh -phase1
+sbatch run_jugnu.sh -phase2
+sbatch run_jugnu.sh (for full pipeline)
 ~~~
 
 Phase 2 uses completed Phase 1 results. Omit the phase flag to run both phases.
