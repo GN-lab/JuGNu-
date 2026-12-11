@@ -31,15 +31,15 @@ export REFERENCE_DIR="${REFERENCE_DIR:-${WORKDIR}/references}"
 
 # Conda initialization and main R/Python environment. Use shared filesystem paths.
 # Environment settings accept an installed environment name or its absolute path.
-export CONDA_INIT="${CONDA_INIT:-/path/to/your/project/miniconda3/etc/profile.d/conda.sh}"
-export PIPELINE_CONDA_ENV="${PIPELINE_CONDA_ENV:-/path/to/your/project/.conda_envs/neojunction_viz}"
-export CONDA_ENVS_DIRS="${CONDA_ENVS_DIRS:-/path/to/your/project/.conda_envs}"
-export CONDARC="${CONDARC:-/path/to/your/project/.condarc}"
+export CONDA_INIT="${CONDA_INIT:-/data/scratch/DMP/UCEC/EVOLIMMU/graichand/miniconda3/etc/profile.d/conda.sh}"
+export PIPELINE_CONDA_ENV="${PIPELINE_CONDA_ENV:-/data/rds/DMP/UCEC/EVOLIMMU/graichand/.conda_envs/neojunction_viz}"
+export CONDA_ENVS_DIRS="${CONDA_ENVS_DIRS:-/data/rds/DMP/UCEC/EVOLIMMU/graichand/.conda_envs}"
+export CONDARC="${CONDARC:-/data/rds/DMP/UCEC/EVOLIMMU/graichand/.condarc}"
 export CONDA_PKGS_DIRS="${CONDA_PKGS_DIRS:-${WORKDIR}/.conda_cache}"
 export CONDA_CONFIG_DIR="${CONDA_CONFIG_DIR:-${WORKDIR}/.conda_config}"
 
 # R package library. Python uses python3 on PATH (including before Conda activation).
-export R_LIBS_USER="${R_LIBS_USER:-/path/to/your/project/R_libs}"
+export R_LIBS_USER="${R_LIBS_USER:-/data/rds/DMP/UCEC/EVOLIMMU/graichand/R_libs}"
 
 # Intron retention tools. For IRFinder 1.2.3, set IRFINDER_CLI_STYLE=v1.
 export IRFINDER_CONDA_ENV="${IRFINDER_CONDA_ENV:-irfinder_env}"
@@ -48,11 +48,17 @@ export IRFINDER_CLI_STYLE="${IRFINDER_CLI_STYLE:-auto}"
 # Optional STAR override. The default uses STAR from the IRFinder environment.
 # export IRFINDER_STAR_BIN="/path/to/STAR"
 
-# Phase 2 tools. Point at the NetMHCpan executable and an installed MHCflurry environment.
-# Prepare the MHCflurry presentation model files once under the account running the jobs.
-export NETMHCPAN_BIN="${NETMHCPAN_BIN:-/path/to/your/project/netMHCpan-4.2/netMHCpan}"
+# Phase 2 tools. Point at the NetMHCpan executable and configure any MHCflurry overrides.
+export NETMHCPAN_BIN="${NETMHCPAN_BIN:-/data/rds/DMP/UCEC/EVOLIMMU/graichand/netMHCpan-4.2/netMHCpan}"
 export NETMHCPAN_INSTALL_DIR="${NETMHCPAN_INSTALL_DIR:-$(dirname "${NETMHCPAN_BIN}")}"
-export MHCFLURRY_CONDA_ENV="${MHCFLURRY_CONDA_ENV:-mhcflurry-env}"
+# Leave the Conda override empty to use JuGNu's pinned MHCflurry runtime.
+export MHCFLURRY_CONDA_ENV="${MHCFLURRY_CONDA_ENV:-}"
+export MHCFLURRY_VENV="${MHCFLURRY_VENV:-${WORKDIR}/.mhcflurry-runtime}"
+# Use cpu by default. Set gpu on a cluster with a compatible CUDA device.
+export MHCFLURRY_DEVICE="${MHCFLURRY_DEVICE:-cpu}"
+
+# Shared model cache. Phase 2 downloads the compatible presentation bundle if needed.
+export MHCFLURRY_DATA_DIR="${MHCFLURRY_DATA_DIR:-${REFERENCE_DIR}/mhcflurry}"
 
 # Cluster module names. Use an empty value for a module supplied by your environment.
 export MAMBA_MODULE="${MAMBA_MODULE-Mamba/23.1.0-0}"
