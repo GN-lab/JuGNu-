@@ -4,7 +4,7 @@ JuGNu (Junction-guided Neoantigen Uncoverer) is a pipeline that identifies neo-j
 
 <img width="17500" height="9843" alt="JUGNU_Pipeline_Cartoon" src="https://github.com/user-attachments/assets/cd62e640-817e-4f60-bd31-3f272f439651" />
 
-JuGNu (Junction-guided Neoantigen Uncoverer) is a automated Bash and Slurm pipeline: Phase 1 uses STAR SJ.out.tab files, aligned BAMs and Salmon transcript abundances to detect and filter events, reconstruct coding sequences and generate candidate peptides 8–11 amino acids long. Phase 2 uses sample HLA types from OptiType to score peptides with NetMHCpan and MHCflurry and link each prioritised candidate to its source event, HLA allele and supporting samples.
+JuGNu (Junction-guided Neoantigen Uncoverer) is a automated Bash and Slurm pipeline:-
 
 - **Phase 1 (01–12)** detects neojunctions and retained introns, reconstructs coding
   sequences and generates candidate 8–11-mers.
