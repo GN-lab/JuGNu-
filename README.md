@@ -1,5 +1,8 @@
 # JuGNu
 
+
+<img width="17500" height="9843" alt="JUGNU_Pipeline_Cartoon" src="https://github.com/user-attachments/assets/cd62e640-817e-4f60-bd31-3f272f439651" />
+
 JuGNu (Junction-guided Neoantigen Uncoverer) is a Bash and Slurm pipeline for
 finding splicing-derived neopeptide candidates from processed bulk RNA-seq.
 
@@ -8,7 +11,7 @@ finding splicing-derived neopeptide candidates from processed bulk RNA-seq.
 - **Phase 2 (13–15d)** predicts HLA class I binding and presentation with NetMHCpan
   and MHCflurry, compares their scores and maps candidates to their source events.
 
-[Subway workflow](https://github.com/user-attachments/assets/0494ceaf-c7e1-4493-8ea7-41c753ffaa7c) · [Detailed pipeline diagram](https://github.com/user-attachments/assets/f5ae4b66-1528-4eae-ab4e-ebd076e075e6)
+<img width="4667" height="2730" alt="jugnu_subway_workflow_page1" src="https://github.com/user-attachments/assets/25159277-b252-434a-93e2-5aa42dd858e4" />
 
 ## Set up once
 
