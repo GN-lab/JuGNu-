@@ -127,12 +127,12 @@ _v_single() {
   fi
 
   local match="" candidate
-  while IFS= read -r candidate; do
-    if [[ "${candidate##*/}" =~ ^${pattern}$ ]]; then
+  # Keep the first match while letting find finish without a broken pipe.
+  while IFS= read -r -d '' candidate; do
+    if [[ -z "$match" && "${candidate##*/}" =~ ^${pattern}$ ]]; then
       match="$candidate"
-      break
     fi
-  done < <(find "$search_dir" -maxdepth 1 -type f)
+  done < <(find "$search_dir" -maxdepth 1 -type f -print0)
   if [[ -z "$match" ]]; then
     echo "[VALIDATE FAIL] $step_name: no file matching '$pattern' in $search_dir" >&2
     return 1
@@ -320,6 +320,71 @@ case "${1:-}" in
 esac
 [[ "$#" -le 1 ]] || { echo "[ERROR] Only one phase option is accepted." >&2; exit 1; }
 
+# Prepare the MHCflurry presentation bundle before submitting Phase 2 jobs.
+prepare_mhcflurry_models() (
+  if [[ "$MHCFLURRY_DEVICE" != cpu && "$MHCFLURRY_DEVICE" != gpu ]]; then
+    echo "[ERROR] Set MHCFLURRY_DEVICE to cpu or gpu in settings.sh." >&2
+    return 1
+  fi
+  source "${WORKDIR}/scripts/mhcflurry_runtime.sh"
+  if [[ -z "$MHCFLURRY_CONDA_ENV" ]] && ! mhcflurry_runtime_ready; then
+    if [[ "$CHECK_ONLY" == 1 ]]; then
+      echo "[INFO] Phase 2 launch will install the pinned MHCflurry runtime at $MHCFLURRY_VENV and check its presentation models."
+      return 0
+    fi
+    install_mhcflurry_runtime
+  fi
+  activate_mhcflurry_runtime
+  check_mhcflurry_runtime
+
+  presentation_path() {
+    python -c 'from mhcflurry.downloads import get_default_class1_presentation_models_dir; print(get_default_class1_presentation_models_dir(test_exists=False))'
+  }
+  presentation_ready() {
+    [[ -s "$1/weights.csv" && -s "$1/affinity_predictor/manifest.csv" &&
+       -s "$1/processing_predictor_with_flanks/manifest.csv" &&
+       -s "$1/processing_predictor_without_flanks/manifest.csv" ]]
+  }
+
+  models_dir=$(presentation_path)
+  if ! presentation_ready "$models_dir"; then
+    if [[ -n "${MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR:-}" ]]; then
+      echo "[ERROR] The configured MHCflurry presentation bundle is incomplete: $models_dir" >&2
+      return 1
+    fi
+    if [[ "$CHECK_ONLY" == 1 ]]; then
+      echo "[INFO] Phase 2 launch will download MHCflurry presentation models to $models_dir"
+      return 0
+    fi
+
+    # The downloader unpacks in place. Stage it beside the final bundle so other
+    # cohorts can only see a complete bundle, even if a download is interrupted.
+    bundle_dir="${models_dir%/models}"
+    mkdir -p "$(dirname "$bundle_dir")"
+    stage_dir=$(mktemp -d "$(dirname "$bundle_dir")/.mhcflurry-XXXXXX")
+    trap 'rm -rf -- "$stage_dir"' EXIT
+    echo "[INFO] Downloading the MHCflurry presentation bundle for this environment"
+    staged_models=$(
+      unset MHCFLURRY_DOWNLOADS_DIR
+      export MHCFLURRY_DATA_DIR="$stage_dir"
+      mhcflurry-downloads fetch models_class1_presentation >&2 || exit 1
+      presentation_path
+    )
+    if ! presentation_ready "$staged_models"; then
+      echo "[ERROR] The downloaded MHCflurry presentation bundle is incomplete." >&2
+      return 1
+    fi
+    if ! mv -T -- "${staged_models%/models}" "$bundle_dir" 2>/dev/null && ! presentation_ready "$models_dir"; then
+      echo "[ERROR] Cannot install the MHCflurry bundle at $bundle_dir. Check permissions or set MHCFLURRY_DATA_DIR in settings.sh." >&2
+      return 1
+    fi
+  fi
+  echo "[INFO] MHCflurry presentation models: $models_dir"
+  if [[ "$MHCFLURRY_DEVICE" == cpu && "$CHECK_ONLY" == 0 && "$STAGED_DRIVER" == 0 ]]; then
+    check_mhcflurry_cpu_prediction
+  fi
+)
+
 # Login-node invocation validates first, then submits this same script to SLURM.
 check_phase=all
 [[ "$RUN_PHASE1" == 0 ]] && check_phase=phase2
@@ -328,6 +393,9 @@ python3 "${WORKDIR}/scripts/check_inputs.py" "$check_phase"
 if [[ "$RUN_PHASE1" == 0 ]]; then
   step_done "12_nmer_generation" || { echo "[ERROR] Run Phase 1 with the corrected GTEx steps before starting Phase 2." >&2; exit 1; }
   _v_phase phase1 || { echo "[ERROR] Phase 1 results are incomplete; run -phase1 first." >&2; exit 1; }
+fi
+if [[ "$RUN_PHASE2" == 1 ]] && ! step_done "14b_mhcflurry2_analysis_with_flank"; then
+  prepare_mhcflurry_models
 fi
 if [[ "$CHECK_ONLY" == 1 ]]; then exit 0; fi
 if [[ "$STAGED_DRIVER" == 0 ]]; then
@@ -856,23 +924,26 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# Step 14b: MHCflurry 2.0 predictions with flanks (GPU)
-# Resources: gpu, 1 GPU, 6 CPUs, 90G, 7 days
-#   - WT files are 17-18GB each -- high memory + GPU required
-# Outputs:   YYYYMMDD_08mers_flank_mhcflurry.csv (+ 09/10/11, ALT+WT)
+# Step 14b: MHCflurry 2.0 predictions with flanks
+# CPU is the default. GPU can be selected in settings.sh.
+# Outputs: 08mers_flank_mhcflurry.csv (+ 09/10/11, ALT+WT)
 # ---------------------------------------------------------------------
 if ! step_done "14b_mhcflurry2_analysis_with_flank"; then
-  echo "[INFO] Step 14b: Submitting to GPU partition with high memory (WT files are 17-18GB each)..."
+  step14b_resources=(--partition="${CPU_PARTITION}" --cpus-per-task=16 --mem-per-cpu=8042 --time=48:00:00)
+  if [[ "$MHCFLURRY_DEVICE" == gpu ]]; then
+    step14b_resources=(--partition="${GPU_PARTITION}" --gpus-per-node=1 --cpus-per-task=6 --mem=90G --time=7-00:00:00)
+  fi
+  echo "[INFO] Step 14b: Submitting MHCflurry in $MHCFLURRY_DEVICE mode."
   BODY_14B="bash \"${PRESENTATION_DIR}/14b_mhcflurry2_analysis_with_flank.sh\"
 bash \"${SCRIPT_PATH}\" __validate_step__ 14b_mhcflurry2_analysis_with_flank \"${STEP14_OUTPUT_DIR:-SKIP}\" '08mers_flank_mhcflurry_wt\.csv' 2
 touch \"${CHECKPOINT_DIR}/$(prediction_checkpoint 14b_mhcflurry2_analysis_with_flank).done\""
   SCRIPT_14B=$(write_job_script "14b_mhcflurry2_analysis_with_flank" "$BODY_14B")
   JOB_14B=$(submit_step --parsable --job-name="14b_mhcflurry2_analysis_with_flank" \
-    --partition="${GPU_PARTITION}" --gpus-per-node=1 --cpus-per-task=6 --mem=90G --time=7-00:00:00 \
+    "${step14b_resources[@]}" \
     --output="${LOG_DIR}"/14b_mhcflurry2_analysis_with_flank_%j.log \
     ${jobPrev:+--dependency=afterok:${jobPrev}} \
     "$SCRIPT_14B")
-  echo "Completed 14b_mhcflurry2_analysis_with_flank as $JOB_14B (partition=gpu, 6 cpus/90G, single-GPU, 7 days, script: $SCRIPT_14B)"
+  echo "Completed 14b_mhcflurry2_analysis_with_flank as $JOB_14B ($MHCFLURRY_DEVICE, script: $SCRIPT_14B)"
   jobPrev="$JOB_14B"
 else
   echo "14b_mhcflurry2_analysis_with_flank already done."
