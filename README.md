@@ -1,4 +1,4 @@
-# JuGNu
+# JuGNu 
 
 JuGNu (Junction-guided Neoantigen Uncoverer) is a pipeline that identifies neo-junctions (alternative tumor mediated splicing) and retained introns from processed bulk RNA-seq data and prioritises the resulting neo-peptides for predicted HLA class I presentation (Immunopeptidomics). 
 
