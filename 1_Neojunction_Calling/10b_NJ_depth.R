@@ -1,21 +1,43 @@
 #!/usr/bin/env Rscript
-# Title: "Step 10b Extract junction depth"
+# Title: "Step 10b - Extract Neojunction Depth and Junction Fractions"
 # December 09, 2026 | Gaurav Raichand | The Institute of Cancer Research
 #
-# Junction-window depth and JFs for the later Step 11 sashimi plots.
-# No plots or translation annotations are generated in Phase 1.
-# Rscript 10b_NJ_depth.R [Judge_Neojunctions.tsv Count_Neojunctions.tsv annotation.gtf[.gz] samples.tsv output_dir]
-# samples.tsv: sample,bam; optional sj,tumorPurity,cancerSubtype.
-# Defaults come from config.sh. Requires samtools and the R plotting packages.
+# Purpose: Measure coverage and junction fractions for the final Step 10
+#          neojunctions (NJs), and cache their coverage and STAR SJ data for
+#          the transcript-matched sashimi plots generated in Step 11c.
+#
+# Input:   Step 10 Judge/Count matrices, GTF annotation, sample BAMs and STAR SJ
+#          tables; optional tumor purity and cancer subtype metadata.
+# Output:  NJ_events.tsv, NJ_matrix.tsv, NJ_counts.tsv, NJ_measurements.tsv,
+#          NJ_samples.tsv, NJ_run.txt and event-specific .depth/*.rds files.
+#
+# JF (depth) = NJ read count / selected exon median depth x 100.
+# JF (SJ)    = NJ reads / (NJ reads + other shared-endpoint SJ reads) x 100.
+# Purity-corrected fractions are also recorded when purity is available.
+# The final event and sample judgements from Step 10 are carried forward.
+#
+# Usage: Rscript 10b_NJ_depth.R [Judge_Neojunctions.tsv Count_Neojunctions.tsv annotation.gtf[.gz] samples.tsv output_dir]
+# samples.tsv requires sample,bam; sj,tumorPurity,cancerSubtype are optional.
+# Default paths are obtained from the exported pipeline settings.
+
+###########################################################################
+#  Step 0: Load Packages --------------------------------------------------
+###########################################################################
+
 suppressPackageStartupMessages({
   library(Rsamtools)
   library(data.table)
 })
 
+###########################################################################
+#  Step 1: Standardize Junction IDs and Load Input Matrices ---------------
+###########################################################################
+
 normal_chr <- function(x) {
   x <- sub('^chr','',as.character(x),ignore.case=TRUE);x[x=='M'] <- 'MT';x
 }
 
+# Parse NJ IDs as chromosome:strand:BED_start-BED_end.
 parse_NJ <- function(ids) {
   p <- stringr::str_match(ids,'^(?:chr)?([^:]+):([+-]):([0-9]+)-([0-9]+)$')
   if(anyNA(p)) stop('Expected chr:strand:BED_start-BED_end junction IDs')
@@ -25,6 +47,7 @@ parse_NJ <- function(ids) {
   z
 }
 
+# Validate the binary Judge matrix and nonnegative Count matrix.
 read_NJ_matrix <- function(path,binary) {
   x <- fread(path,na.strings=c('','NA'))
   key <- intersect(c('junc.id','event_id'),names(x))[1L]
@@ -42,6 +65,7 @@ read_NJ_matrix <- function(path,binary) {
   x
 }
 
+# Match sample names and restore the requested cohort column order.
 match_sample_columns <- function(x,ids) {
   out <- copy(x);available <- setdiff(names(x),'event_id')
   for(sid in ids) {
@@ -52,6 +76,10 @@ match_sample_columns <- function(x,ids) {
   }
   out[,c('event_id',ids),with=FALSE]
 }
+
+###########################################################################
+#  Step 2: Prepare the Sample Manifest and Metadata -----------------------
+###########################################################################
 
 read_NJ_samples <- function(path,ids) {
   if(nzchar(path)) {
@@ -75,6 +103,7 @@ read_NJ_samples <- function(path,ids) {
   if(anyDuplicated(x$sample) || anyNA(x[,.(sample,bam)]) || !all(ids %chin% x$sample)) stop('Invalid or incomplete NJ sample manifest')
   x <- x[match(ids,sample)]
   if(!'sj' %in% names(x)) x[,sj:=file.path(Sys.getenv('STAR_SJ_DIR'),paste0(sample,'.SJ.out.tab'))]
+  # Supplement the manifest with optional sample-level metadata.
   meta <- Sys.getenv('NJ_METADATA_FILE',Sys.getenv('METADATA_FILE',''))
   if(nzchar(meta) && file.exists(meta)) {
     m <- fread(meta)
@@ -91,6 +120,10 @@ read_NJ_samples <- function(path,ids) {
   if(!all(file.exists(c(x$bam,x$sj)))) stop('Missing NJ BAM or SJ file; missing data are not matrix zero')
   x
 }
+
+###########################################################################
+#  Step 3: Load Exon Annotation and Select Display Transcripts ------------
+###########################################################################
 
 read_NJ_exons <- function(path) {
   reader <- if(grepl('\\.gz$',path)) 'gzip -dc' else 'cat'
@@ -110,6 +143,7 @@ read_NJ_exons <- function(path) {
   unique(z)
 }
 
+# Rank locus-compatible transcript models for the provisional Phase 1 display.
 choose_NJ_models <- function(events,exons,expressed=NULL) {
   models <- exons[,.(lo=min(start),hi=max(end),exon_bp=sum(end-start+1L),n_exons=.N,
     coding=any(grepl('"protein_coding"',biotype))),by=.(Chr,Strand,gene_id,ENST,Gene,tx_base)]
@@ -118,6 +152,7 @@ choose_NJ_models <- function(events,exons,expressed=NULL) {
     e <- events[i]
     candidates <- models[Chr==e$Chr & Strand==e$Strand & lo<=e$Start & hi>=e$End+1L]
     if(nrow(candidates)) {
+      # Rank by matching junction edges, expression, coding status and exon length.
       candidates[,edge_matches:=vapply(ENST,function(tx) {
         z <- exons[ENST==tx]
         as.integer(any(z$end==e$Start))+as.integer(any(z$start==e$End+1L))
@@ -136,6 +171,11 @@ choose_NJ_models <- function(events,exons,expressed=NULL) {
   merge(events,rbindlist(rows),by='event_id',all.x=TRUE,sort=FALSE)
 }
 
+###########################################################################
+#  Step 4: Read STAR Junction Counts and Measure BAM Coverage -------------
+###########################################################################
+
+# STAR SJ coordinates are 1-based inclusive at intron start and end.
 read_NJ_sj <- function(path) {
   x <- fread(path,header=FALSE,select=1:9)
   setnames(x,c('Chr','intron_start','intron_end','strand','motif','annotated','uniq_reads','multi_reads','overhang'))
@@ -145,6 +185,7 @@ read_NJ_sj <- function(path) {
   x
 }
 
+# Fill uncovered genomic positions with zero depth within the sampled window.
 complete_depth <- function(x,chrom,start,end) {
   if(!nrow(x)) return(data.table(pos=seq.int(start,end),depth=0L))
   if(ncol(x)!=3L) stop('Expected samtools depth CHROM/POS/DEPTH')
@@ -155,6 +196,7 @@ complete_depth <- function(x,chrom,start,end) {
   z[is.na(depth),depth:=0L];z
 }
 
+# Use samtools depth with the established mapping-quality setting.
 samtools_depth <- function(binary,bam,chrom,start,end,bed=NULL) {
   out <- tempfile('NJ_depth_');err <- tempfile('NJ_depth_error_')
   on.exit(unlink(c(out,err)),add=TRUE)
@@ -167,6 +209,11 @@ samtools_depth <- function(binary,bam,chrom,start,end,bed=NULL) {
   fread(out,header=FALSE)
 }
 
+###########################################################################
+#  Step 5: Calculate Junction Fractions and Purity Adjustments ------------
+###########################################################################
+
+# Find an exon close to either NJ endpoint (within the configured tolerance).
 choose_JF_exon <- function(model,left_edge,right_edge,tol=5L) {
   if(!nrow(model)) return(NA_character_)
   z <- copy(model)
@@ -176,6 +223,7 @@ choose_JF_exon <- function(model,left_edge,right_edge,tol=5L) {
   if(nrow(z)) z$exon[1L] else NA_character_
 }
 
+# Obtain the exon median within the window, with a 100 bp left-flank fallback.
 NJ_exon_denominator <- function(depth,model,left_edge,right_edge) {
   exon_label <- choose_JF_exon(model,left_edge,right_edge)
   selected <- if(nrow(model)) model[exon==exon_label] else data.table()
@@ -190,14 +238,17 @@ NJ_exon_denominator <- function(depth,model,left_edge,right_edge) {
        bp=length(values),source=source)
 }
 
+# Calculate the coverage-based and shared-endpoint SJ fractions for one sample.
 junction_fractions <- function(e,sid,depth,model,sj,purity,judge,count) {
   denominator <- NJ_exon_denominator(depth,model,e$Start,e$End)
+  # Sum exact NJ support and competing junctions sharing either endpoint.
   nj <- sj[intron_start==e$Start+1L & intron_end==e$End,sum(uniq_reads)]
   cj <- sj[(intron_start==e$Start+1L | intron_end==e$End) &
            !(intron_start==e$Start+1L & intron_end==e$End),sum(uniq_reads)]
   annotated <- sj[annotated==1L & (intron_start==e$Start+1L | intron_end==e$End) &
            !(intron_start==e$Start+1L & intron_end==e$End),sum(uniq_reads)]
   if(!is.na(count) && abs(count-nj)>1e-8) stop('Step 10 count disagrees with STAR SJ for ',e$event_id,' / ',sid)
+  # Add depth-based and SJ-based JFs, plus optional purity corrections.
   jf <- if(is.finite(denominator$median) && denominator$median>0) count/denominator$median*100 else NA_real_
   sjf <- if(nj+cj>0) nj/(nj+cj)*100 else 0
   data.table(event_id=e$event_id,Gene=e$display_gene,ENST=e$display_ENST,sample=sid,judge=judge,
@@ -208,6 +259,11 @@ junction_fractions <- function(e,sid,depth,model,sj,purity,judge,count) {
     junc_frac_sj_corr=if(is.finite(purity)) sjf/purity else NA_real_)
 }
 
+###########################################################################
+#  Step 6: Cache STAR Junctions and Measure Each NJ Event -----------------
+###########################################################################
+
+# Cache one STAR SJ subset per sample for all events on the same chromosome and strand.
 event_SJ <- function(sid,path,events,window,cache) {
   if(exists(sid,envir=cache,inherits=FALSE)) return(get(sid,envir=cache))
   raw <- read_NJ_sj(path);result <- list()
@@ -218,6 +274,7 @@ event_SJ <- function(sid,path,events,window,cache) {
     subset <- events[Chr==group$Chr & Strand==group$Strand]
     for(i in seq_len(nrow(subset))) {
       e <- subset[i]
+      # Keep shared endpoints for JF calculations and up to seven local alternatives.
       shared <- sj[intron_start==e$Start+1L | intron_end==e$End]
       local <- sj[intron_start>=max(1L,e$Start-window) & intron_end<=e$End+window & uniq_reads>0]
       local <- local[!(intron_start==e$Start+1L & intron_end==e$End)][order(-uniq_reads)]
@@ -227,6 +284,7 @@ event_SJ <- function(sid,path,events,window,cache) {
   assign(sid,result,envir=cache);result
 }
 
+# Measure the same genomic window in each sample and retain the plot data.
 measure_NJ_event <- function(e,model,samples,judge,counts,headers,binary,window,events,sj_cache) {
   if(nrow(model)) {
     model <- copy(model)
@@ -240,6 +298,7 @@ measure_NJ_event <- function(e,model,samples,judge,counts,headers,binary,window,
     ids
   },character(1))
   hi <- min(hi,vapply(seq_along(headers),function(i) as.numeric(headers[[i]][[chr[i]]]),numeric(1)))
+  # Save raw per-position depth, local arcs and sample-level metrics.
   all_depth <- list();all_sj <- list();metrics <- list()
   for(i in seq_len(nrow(samples))) {
     sid <- samples$sample[i]
@@ -258,6 +317,10 @@ measure_NJ_event <- function(e,model,samples,judge,counts,headers,binary,window,
        metrics=rbindlist(metrics),sj=all_sj,counts=counts)
 }
 
+###########################################################################
+#  Step 7: Load Step 10 Data, Process Neojunctions and Export Results -----
+###########################################################################
+
 NJ_result_file <- function(directory,pattern) {
   paths <- sort(list.files(directory,pattern=pattern,full.names=TRUE),decreasing=TRUE)
   if(!length(paths)) stop('Final Step 10 input missing: ',pattern,' in ',directory)
@@ -265,6 +328,7 @@ NJ_result_file <- function(directory,pattern) {
 }
 
 run_NJ <- function(args,code_path) {
+  # Resolve configured paths and input files ------------------------------
   if(!length(args)) {
     root <- Sys.getenv('STEP10_OUTPUT_DIR','results/phase1/neojunction')
     psr <- NJ_result_file(root,'^PSR_Neojunctions\\.tsv$')
@@ -281,6 +345,8 @@ run_NJ <- function(args,code_path) {
   if(length(args)!=5L || !all(file.exists(args[1:3])))
     stop('Usage: Rscript 10b_NJ_depth.R Judge_Neojunctions.tsv Count_Neojunctions.tsv annotation.gtf[.gz] samples.tsv output_dir')
   out <- args[5];dir.create(out,recursive=TRUE,showWarnings=FALSE)
+
+  # Load and align the final Judge and Count matrices ---------------------
   judge <- read_NJ_matrix(args[1],TRUE);counts <- read_NJ_matrix(args[2],FALSE)
   raw_ids <- setdiff(names(judge),'event_id')
   known <- if(nzchar(args[4])) {
@@ -306,6 +372,8 @@ run_NJ <- function(args,code_path) {
   if(nzchar(binary) && !grepl('/',binary,fixed=TRUE)) binary <- unname(Sys.which(binary))
   if(nrow(events) && (!nzchar(binary) || !file.exists(binary))) stop('samtools is required; load the SAMtools module')
   version <- if(nrow(events)) system2(binary,'--version',stdout=TRUE)[1L] else 'not_used_zero_events'
+
+  # Select provisional transcript models ----------------------------------
   if(nrow(events)) {
     cat('Reading local exon annotation...\n')
     exons <- read_NJ_exons(args[3])
@@ -325,10 +393,14 @@ run_NJ <- function(args,code_path) {
     exons <- data.table();events[,`:=`(Gene=character(),ENST=character(),display_gene=character(),
       display_ENST=character(),model_status=character(),edge_matches=integer())]
   }
+
+  # Export Step 10 events and sample-level matrices -----------------------
   # Preserve the existing final selection; depth/JF adds measurements, not a new gate.
   fwrite(events,file.path(out,'NJ_events.tsv'),sep='\t',na='NA')
   fwrite(judge,file.path(out,'NJ_matrix.tsv'),sep='\t',na='NA')
   fwrite(counts,file.path(out,'NJ_counts.tsv'),sep='\t',na='NA')
+
+  # Build the measurement signature and resume saved event measurements ---
   signature <- list(files=unname(tools::md5sum(args[1:3])),
     logic=lapply(list(normal_chr,parse_NJ,read_NJ_exons,choose_NJ_models,read_NJ_sj,complete_depth,
       samtools_depth,choose_JF_exon,NJ_exon_denominator,junction_fractions,event_SJ,measure_NJ_event),body),
@@ -350,6 +422,8 @@ run_NJ <- function(args,code_path) {
     measurements[[i]] <- d$metrics
     cat('Completed NJ',i,'/',nrow(events),'\n');flush.console()
   }
+
+  # Write junction fractions, sample metadata and run provenance ----------
   m <- if(length(measurements)) rbindlist(measurements) else data.table(event_id=character(),sample=character(),junc_reads=numeric(),cov_exon=numeric(),junc_frac_pct=numeric(),junc_frac_sj=numeric())
   fwrite(m,file.path(out,'NJ_measurements.tsv'),sep='\t',na='NA')
   fwrite(samples,file.path(out,'NJ_samples.tsv'),sep='\t',na='NA')
@@ -361,6 +435,10 @@ run_NJ <- function(args,code_path) {
     'No new JF, recurrence, purity or matched-normal selection is applied.'),file.path(out,'NJ_run.txt'))
   cat('Saved Phase 1 NJ depth measurements:',out,'\n')
 }
+
+###########################################################################
+#  Step 8: Execute Step 10b -----------------------------------------------
+###########################################################################
 
 if(sys.nframe()==0L) {
   code_path <- sub('^--file=','',grep('^--file=',commandArgs(),value=TRUE)[1L])

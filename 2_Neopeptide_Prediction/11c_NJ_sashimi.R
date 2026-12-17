@@ -1,11 +1,35 @@
 #!/usr/bin/env Rscript
-# Sashimi only, AFTER Step 11: use its type/fs/sc/note and exact WT exon model.
-# Reuses Phase 1 window coverage; never reads a BAM or runs samtools.
-# Rscript 11c_NJ_sashimi.R [NJ_output_dir Res_AA_Prediction.tsv WT_Exon_Map.tsv output_dir]
+# Title: "Step 11c - Generate Transcript-Matched Neojunction Sashimi Plots"
+# December 17, 2026 (documentation update) | Gaurav Raichand | The Institute of Cancer Research
+#
+# Purpose: Visualize neojunctions using the exact WT transcript model selected
+#          from the Step 11 amino-acid prediction results, including junction
+#          type, frameshift, stop-codon status and model notes.
+#
+# Input:   Cached NJ window coverage and STAR junction data from Step 10b;
+#          confirmed Step 11 amino-acid predictions and WT_Exon_Map.tsv.
+# Output:  NJ_sashimi.pdf and NJ_sashimi_values.tsv for the plotted samples.
+#
+# Coverage and STAR junction counts are loaded from the Phase 1 cache.
+# The exon median and depth-based JF are recalculated for the matched WT model.
+# Sample Judge values and STAR junction fractions are carried forward.
+# Each sample panel displays the target NJ, up to seven other local
+# junction arcs, coverage and exon labels. Sample judgements determine colour.
+#
+# Usage: Rscript 11c_NJ_sashimi.R [NJ_output_dir Res_AA_Prediction.tsv WT_Exon_Map.tsv output_dir]
+
+###########################################################################
+#  Step 0: Load Packages and Step 10b Helper Functions --------------------
+###########################################################################
+
 helper <- file.path(Sys.getenv('NEOJUNCTION_DIR',file.path(Sys.getenv('WORKDIR',getwd()),'1_Neojunction_Calling')),'10b_NJ_depth.R')
 if(!file.exists(helper)) stop('Cannot find the pipeline NJ depth helpers: ',helper)
 source(helper) # Defines helpers only; run_NJ is not executed when sourced.
 suppressPackageStartupMessages({library(tidyverse);library(scales);library(patchwork);library(zoo)})
+
+###########################################################################
+#  Step 1: Load Step 11 Amino-Acid Annotations and WT Exon Models ---------
+###########################################################################
 
 read_NJ_annotations <- function(path) {
   columns <- names(fread(path,nrows=0L))
@@ -19,6 +43,7 @@ read_NJ_annotations <- function(path) {
   unique(x)
 }
 
+# Load the WT exon coordinates for each event/transcript model.
 read_WT_models <- function(path) {
   w <- fread(path)
   required <- c('junc.id','enst.model','exon_idx','seqnames','start','end','strand')
@@ -31,20 +56,27 @@ read_WT_models <- function(path) {
   unique(w)
 }
 
+###########################################################################
+#  Step 2: Select the Matching Step 11 Transcript Model -------------------
+###########################################################################
+
 choose_NJ_annotation <- function(e,annotations,models) {
   rows <- annotations[event_id==e$event_id]
   if(!nrow(rows)) return(list(status='no_Step11_annotation'))
   available <- unique(models[event_id==e$event_id,enst.model])
   rows <- rows[enst.model %chin% available]
   if(!nrow(rows)) return(list(status='no_matching_Step11_WT_model'))
+  # Exclude models with conflicting type, frameshift or stop-codon annotations.
   conflicts <- rows[,.(n=uniqueN(paste(type,fs,sc,note,sep='|'))),by=enst.model][n>1L,enst.model]
   rows <- rows[!enst.model %chin% conflicts]
   if(!nrow(rows)) return(list(status='ambiguous_Step11_annotation'))
+  # Rank by WT and coordinate checks, cached model match and WT protein length.
   rows[,`:=`(valid_WT=check %chin% 'pass',valid_coords=coord_check %chin% 'pass',
     cached_model=sub('\\.[0-9]+$','',enst.model)==sub('\\.[0-9]+$','',e$display_ENST),
     protein_length=ifelse(is.finite(ln.wt),ln.wt,-1))]
   rows[is.na(cached_model),cached_model:=FALSE]
   setorder(rows,-valid_WT,-valid_coords,-cached_model,-protein_length,enst.model)
+  # Validate chromosome, strand, locus span and exon ordering before use.
   for(i in seq_len(nrow(rows))) {
     a <- rows[i]
     m <- models[event_id==e$event_id & enst.model==a$enst.model]
@@ -58,7 +90,12 @@ choose_NJ_annotation <- function(e,annotations,models) {
   list(status='Step11_model_locus_mismatch')
 }
 
+###########################################################################
+#  Step 3: Attach Annotations and Recalculate Coverage-Based JFs ----------
+###########################################################################
+
 prepare_NJ_sashimi <- function(d,selection) {
+  # Use the matched WT model when available and retain annotation status.
   a <- if(selection$status=='matched_Step11_model') selection$annotation else NULL
   if(!is.null(a)) {
     d$model <- selection$model
@@ -85,7 +122,12 @@ prepare_NJ_sashimi <- function(d,selection) {
   d$metrics <- m;d
 }
 
+###########################################################################
+#  Step 4: Load Cached Coverage and Generate Sashimi Report ---------------
+###########################################################################
+
 run_NJ_sashimi <- function(args) {
+  # Resolve input and output paths ----------------------------------------
   if(!length(args)) {
     root <- Sys.getenv('STEP11_OUTPUT_DIR','results/phase1/sequence_prediction/NJ');nj <- Sys.getenv('NJ_OUTPUT_DIR',file.path(root,'NJ'))
     aa_dir <- Sys.getenv('STEP11_OUTPUT_DIR',root)
@@ -97,6 +139,7 @@ run_NJ_sashimi <- function(args) {
   events <- fread(file.path(args[1],'NJ_events.tsv'));matrix <- read_NJ_matrix(file.path(args[1],'NJ_matrix.tsv'),TRUE)
   if(!setequal(events$event_id,matrix$event_id)) stop('NJ event/matrix rows differ')
   annotations <- read_NJ_annotations(args[2]);models <- read_WT_models(args[3])
+  # Configure the number of events and samples per PDF page ---------------
   limit <- as.integer(Sys.getenv('NJ_PLOT_LIMIT','0'));per_page <- as.integer(Sys.getenv('NJ_SAMPLES_PER_PAGE','12'))
   if(anyNA(c(limit,per_page)) || limit<0L || per_page<1L) stop('Invalid NJ plot limit/page size')
   if(limit>0L) events <- head(events,limit)
@@ -106,6 +149,7 @@ run_NJ_sashimi <- function(args) {
   if(!nrow(events)) {plot.new();text(.5,.5,'No final NJ events to plot.')}
   values <- list();page_number <- 0L
   for(i in seq_len(nrow(events))) {
+    # Confirm that cached coverage and sample judgements match the final matrix.
     e <- events[i];cache <- file.path(args[1],'.depth',paste0(gsub('[^A-Za-z0-9_.-]','_',e$event_id),'.rds'))
     if(!file.exists(cache)) stop('Phase 1 coverage cache missing; run 10b first: ',e$event_id)
     d <- readRDS(cache)$data
@@ -115,6 +159,7 @@ run_NJ_sashimi <- function(args) {
       if(!isTRUE(all.equal(d$metrics[sample==sid,judge],matrix[event_id==e$event_id][[sid]],check.attributes=FALSE,tolerance=0)))
         stop('NJ sample judgement changed; rerun 10b')
     }
+    # Match the Step 11 transcript and plot passing samples first.
     choice <- choose_NJ_annotation(e,annotations,models);d <- prepare_NJ_sashimi(d,choice)
     ordered <- d$metrics[order(is.na(judge),-replace(judge,is.na(judge),-1)),sample]
     pages <- split(ordered,ceiling(seq_along(ordered)/per_page))
@@ -124,10 +169,15 @@ run_NJ_sashimi <- function(args) {
     }
     cat('Plotted',i,'/',nrow(events),e$event_id,'model',d$event$display_ENST,'status',choice$status,'\n')
   }
+  # Export the sample-level values used in the figures --------------------
   v <- if(length(values)) rbindlist(values) else data.table(event_id=character(),sample=character(),annotation_status=character())
   fwrite(v,file.path(args[4],'NJ_sashimi_values.tsv'),sep='\t',na='NA')
   cat('Saved annotated NJ sashimi only:',args[4],'\n')
 }
+
+###########################################################################
+#  Step 5: Construct the IGV-Style Sashimi Plot ---------------------------
+###########################################################################
 
 # Sashimi drawing layers copied from the generic first Rmd chunk. No bars,
 # cohort histograms, fraction plots or combined panels are built.
@@ -135,6 +185,7 @@ plot_NJ_sashimi <- function(d,selected_samples=d$samples$sample) {
   GENE <- d$event$display_gene;JUNCTION_ID <- d$event$event_id
   STRAND <- d$event$Strand;JUNC_LEFT <- d$event$Start;JUNC_RIGHT <- d$event$End
   sj_junc_start <- JUNC_LEFT+1L;sj_junc_end <- JUNC_RIGHT
+  # Use final sample judgements for panel ordering and colour assignment.
   metrics <- d$metrics[match(selected_samples,sample)]
   groups <- ifelse(is.na(metrics$judge),'unassessed',ifelse(metrics$judge==1L,'affected','unaffected'))
   SAMPLES <- setNames(as.list(groups),selected_samples)
@@ -147,6 +198,7 @@ plot_NJ_sashimi <- function(d,selected_samples=d$samples$sample) {
       str_detect(cancerSubtype,'triple negative|Triple negative') ~ 'TNBC',
       str_detect(cancerSubtype,'ER-negative.*Her2-positive|ER-negative.*HER2-positive') ~ 'ER-/HER2+',
       is.na(cancerSubtype) ~ 'Unknown',TRUE ~ cancerSubtype))
+  # Prepare transcript exon labels and 15-base rolling-mean coverage.
   model <- if(nrow(d$model)) as_tibble(d$model[,.(exon,start,end)]) else tibble(exon=character(),start=integer(),end=integer())
   exon_df <- tidyr::crossing(sample=sample_ids,model)
   depth_df <- as_tibble(d$depth[sample %chin% selected_samples]) %>%
@@ -159,10 +211,8 @@ plot_NJ_sashimi <- function(d,selected_samples=d$samples$sample) {
   read_sj_file <- function(sid,x_lo=-Inf,x_hi=Inf) {
     as_tibble(d$sj[[sid]]) %>% filter(intron_start>=x_lo,intron_end<=x_hi)
   }
-# -- 4. PLOT B -- IGV-STYLE SASHIMI with ALL junction arcs -------
-# Genomic coordinates: low coord LEFT, high coord RIGHT for all strands.
-# Strand direction shown by arrows on the gene body in the gene track,
-# exactly like IGV: >>>> for + strand, <<<< for - strand.
+# Set the genomic orientation and plot window -----------------------------
+# Genomic coordinates increase from left to right on both strands.
 x_lo <- min(depth_df$pos); x_hi <- max(depth_df$pos)
 
 # Exons that overlap the actual coverage window. These labels are drawn
@@ -181,6 +231,7 @@ sashimi_exons <- exon_df %>%
 exon_label_size  <- ifelse(nrow(sashimi_exons)>12,2.0,2.8)
 exon_label_angle <- ifelse(nrow(sashimi_exons)>12,45,0)
 
+# Build individual sample coverage panels ---------------------------------
 build_sashimi <- function(sid, show_x=FALSE) {
   d   <- filter(depth_df, sample==sid)
   pur <- meta$tumorPurity[meta$sampleId==sid]
@@ -194,7 +245,8 @@ build_sashimi <- function(sid, show_x=FALSE) {
   if (!is.finite(sc_max)||sc_max==0) sc_max <- max(d$depth, na.rm=TRUE)
   if (!is.finite(sc_max)||sc_max==0) sc_max <- 1
 
-  # -- Build arcs ------------------------------------------------
+  # Build junction arcs ---------------------------------------------------
+  # Select the target junction and up to seven local junctions by read count.
   arcs <- tibble()
   sj_win <- read_sj_file(sid, x_lo=x_lo, x_hi=x_hi)
 
@@ -224,6 +276,7 @@ build_sashimi <- function(sid, show_x=FALSE) {
     }
   }
 
+  # Draw the coverage track and highlight the candidate junction interval.
   p <- ggplot() +
     annotate("rect", xmin=JUNC_LEFT, xmax=JUNC_RIGHT,
              ymin=0, ymax=Inf, fill="#F5C4B3", alpha=0.20) +
@@ -299,6 +352,7 @@ build_sashimi <- function(sid, show_x=FALSE) {
           plot.margin=margin(2,6,1,6))
 }
 
+# Combine sample panels and add matched transcript annotations ------------
 sashimi_panels <- map2(sample_ids,seq_along(sample_ids),
                        ~build_sashimi(.x,show_x=.y==length(sample_ids)))
 p_sashimi <- (wrap_plots(
@@ -316,5 +370,9 @@ p_sashimi <- (wrap_plots(
 
   p_sashimi
 }
+
+###########################################################################
+#  Step 6: Execute Step 11c -----------------------------------------------
+###########################################################################
 
 if(sys.nframe()==0L) run_NJ_sashimi(commandArgs(TRUE))

@@ -1,8 +1,32 @@
 #!/usr/bin/env Rscript
-# Retain ONE exact intron in an annotated coding transcript, in its native frame.
-# Reference sequence prediction; sample support comes only from IR_matrix == 1.
-# Rscript 11d_IR_peptides.R [IR_dir annotation.gtf[.gz] genome.fa output_dir]
+# Title: "Step 11d - Predict Retained-Intron Amino-Acid Sequences and Peptides"
+# December 17, 2026 (documentation update) | Gaurav Raichand | The Institute of Cancer Research
+#
+# Purpose: Predict the amino-acid consequences of retaining one exact intron
+#          in an annotated protein-coding transcript, using its native start
+#          codon and reading frame. Generate 8-11mer peptides overlapping the
+#          affected amino-acid region and absent from the matched WT protein.
+#
+# Input:   IR_candidates.tsv, IR_matrix.tsv and IR_measurements.tsv (Step 05e);
+#          the corresponding reference GTF and indexed genomic FASTA.
+# Output:  IR_AA.tsv, IR_CDS_map.tsv, IR_nmers.tsv, IR_sample_models.tsv,
+#          IR_translation_QC.tsv, IR_proteins.fa and run provenance files.
+#
+# Sample support is taken from passing IR_matrix cells and verified against
+# the same-sample IR depth and coverage measurements. Translation uses the
+# reference genome. Normal-tissue specificity remains untested for IR events.
+#
+# Usage: Rscript 11d_IR_peptides.R [IR_dir annotation.gtf[.gz] genome.fa output_dir]
+
+###########################################################################
+#  Step 0: Load Packages --------------------------------------------------
+###########################################################################
+
 suppressPackageStartupMessages({library(data.table);library(Rsamtools);library(Biostrings)})
+
+###########################################################################
+#  Step 1: Standardize Chromosomes and Read Transcript Annotations --------
+###########################################################################
 
 ir_chr <- function(x) {x <- sub('^chr','',as.character(x));x[x=='M'] <- 'MT';x}
 ir_attr <- function(x,key) {
@@ -10,6 +34,7 @@ ir_attr <- function(x,key) {
   m <- regexec(pattern,x,perl=TRUE);v <- regmatches(x,m)
   vapply(v,function(z) if(length(z)>1L) z[2L] else NA_character_,character(1))
 }
+# Extract exons, CDS, start and stop codons for the requested transcripts.
 read_IR_annotation <- function(path,ids) {
   targets <- tempfile();on.exit(unlink(targets))
   writeLines(unique(sub('\\.[0-9]+$','',ids)),targets)
@@ -33,6 +58,11 @@ read_IR_annotation <- function(path,ids) {
   unique(x[,.(Chr,feature,start,end,Strand,phase,ENST,Gene,ensg,biotype,exon_idx)])
 }
 
+###########################################################################
+#  Step 2: Map Coding Features to Spliced Transcript Coordinates ----------
+###########################################################################
+
+# Expected transcript-model failures are captured in the translation QC table.
 ir_fail <- function(reason) {
   err <- simpleError(reason);class(err) <- c('IR_model_error',class(err));stop(err)
 }
@@ -49,8 +79,13 @@ ir_tx_features <- function(features,exons) {
   x <- unique(rbindlist(ans));setorder(x,lo);x
 }
 
+###########################################################################
+#  Step 3: Reconstruct WT and Retained-Intron Protein Models --------------
+###########################################################################
+
 build_IR_model <- function(event,annotation,get_sequence) {
   a <- annotation
+  # Validate the transcript and locate the exact intron -------------------
   if(event$Chr=='MT') ir_fail('mitochondrial_translation_not_supported')
   ex <- unique(a[feature=='exon']);if(nrow(ex)<2L) ir_fail('not_multiexon')
   if(uniqueN(ex$Chr)!=1L || uniqueN(ex$Strand)!=1L || ex$Chr[1]!=event$Chr || ex$Strand[1]!=event$Strand)
@@ -59,12 +94,15 @@ build_IR_model <- function(event,annotation,get_sequence) {
   setorder(ex,start);if(any(head(ex$end,-1L)>=tail(ex$start,-1L))) ir_fail('overlapping_exons')
   left <- which(ex$end==event$Start);right <- which(ex$start==event$End+1L)
   if(length(left)!=1L || length(right)!=1L || right!=left+1L) ir_fail('intron_not_between_adjacent_exons')
+  # Order exons 5-prime to 3-prime and construct the spliced WT sequence.
   if(event$Strand=='-') setorder(ex,-start)
   ex[,`:=`(width=end-start+1L,exon_idx=seq_len(.N))]
   ex[,tx_end:=cumsum(width)];ex[,tx_start:=tx_end-width+1L]
   ex[,seq:=vapply(seq_len(.N),function(i) get_sequence(Chr[i],start[i],end[i],Strand[i]),character(1))]
   if(any(nchar(ex$seq)!=ex$width)) ir_fail('reference_exon_length_mismatch')
   tx <- paste0(ex$seq,collapse='')
+
+  # Validate the annotated reading frame and WT open reading frame --------
   cds <- ir_tx_features(a[feature=='CDS'],ex)
   start <- ir_tx_features(a[feature=='start_codon'],ex)
   stop <- ir_tx_features(a[feature=='stop_codon'],ex)
@@ -82,6 +120,8 @@ build_IR_model <- function(event,annotation,get_sequence) {
   wt_full <- as.character(translate(DNAString(wt_dna)))
   if(!startsWith(wt_full,'M') || !endsWith(wt_full,'*') || grepl('*',substr(wt_full,1,nchar(wt_full)-1),fixed=TRUE))
     ir_fail('invalid_reference_ORF')
+
+  # Insert the retained intron and translate from the native ATG ----------
   up <- if(event$Strand=='+') which(ex$end==event$Start) else which(ex$start==event$End+1L)
   down <- up+1L;insertion <- ex$tx_end[up]
   # Only introns inside the translated coding region; UTR events remain audited.
@@ -91,6 +131,7 @@ build_IR_model <- function(event,annotation,get_sequence) {
   alt_tx <- paste0(substr(tx,1L,insertion),intron,substr(tx,insertion+1L,nchar(tx)))
   alt_tail <- substr(alt_tx,coding_start,nchar(alt_tx))
   if(substr(alt_tail,1L,3L)!='ATG') ir_fail('retention_disrupts_annotated_start')
+  # Translate complete codons through the first in-frame stop codon.
   ncodons <- nchar(alt_tail)%/%3L
   alt_full <- as.character(translate(DNAString(substr(alt_tail,1L,ncodons*3L)),if.fuzzy.codon='solve'))
   first_stop <- regexpr('*',alt_full,fixed=TRUE)[1L]
@@ -98,10 +139,13 @@ build_IR_model <- function(event,annotation,get_sequence) {
   alt_aa <- substr(alt_full,1L,first_stop-1L)
   alt_dna <- substr(alt_tail,1L,first_stop*3L)
   if(grepl('[^ACGT]',alt_dna)) ir_fail('ambiguous_reference_alt_ORF')
+
+  # Identify the amino-acid region affected by intron retention -----------
   before <- insertion-coding_start+1L;intron_length <- nchar(intron)
   affected_start <- before%/%3L+1L
   affected_end <- min(nchar(alt_aa),if(intron_length%%3L==0L) ceiling((before+intron_length)/3L) else nchar(alt_aa))
   wt_aa <- substr(wt_full,1L,nchar(wt_full)-1L)
+  # Store the WT/ALT sequences, reading frame and stop-codon consequences.
   junc <- paste0('IR|chr',event$Chr,':',event$Strand,':',event$Start,'-',event$End)
   model <- data.table(junc.id=junc,event_id=junc,event_type='IR',source_id=event$event_id,
     symbol=ex$Gene[1],ensg=ex$ensg[1],enst=ex$ENST[1],enst.model=ex$ENST[1],
@@ -116,6 +160,8 @@ build_IR_model <- function(event,annotation,get_sequence) {
     affected_aa_start=affected_start,affected_aa_end=affected_end,
     stop_cds_start=first_stop*3L-2L,sequence_source='reference_genome',
     normal_filter_status='not_tested')
+
+  # Map the altered CDS back to exon and retained-intron segments ---------
   # Exact ALT CDS -> genomic segments; exon and retained-intron bases stay
   # distinguishable, including codons crossing either exon/intron boundary.
   segments <- rbindlist(list(
@@ -136,20 +182,29 @@ build_IR_model <- function(event,annotation,get_sequence) {
   model
 }
 
+###########################################################################
+#  Step 4: Generate Novel 8-11mers and Map Peptides to the Genome ---------
+###########################################################################
+
 IR_nmers <- function(model) {
   rows <- list();seq <- model$aa.seq.alt;wt <- model$aa.seq.wt
+  # Tile the altered amino-acid sequence into 8-, 9-, 10- and 11-mers.
   for(h in 8:11) {
     if(nchar(seq)<h) next
     pos <- seq_len(nchar(seq)-h+1L)
+    # Retain peptides intersecting the affected amino-acid interval.
     pos <- pos[pos<=model$affected_aa_end & pos+h-1L>=model$affected_aa_start]
     if(!length(pos)) next
     pep <- substring(seq,pos,pos+h-1L)
+    # Exclude WT-matching peptides and require standard amino acids.
     keep <- !vapply(pep,grepl,logical(1),x=wt,fixed=TRUE) & grepl('^[ACDEFGHIKLMNPQRSTVWY]+$',pep)
     if(!any(keep)) next
     pos <- pos[keep];z <- model[rep(1L,length(pos))]
+    # Record peptide start/end positions and up to 30 AA of sequence flank.
     z[,`:=`(n_mer=pep[keep],aa_start=pos,aa_end=pos+h-1L,
       n_flank=substring(seq,pmax(1L,pos-30L),pos-1L),
       c_flank=substring(seq,pos+h,pmin(nchar(seq),pos+h+29L)))]
+    # Convert peptide coordinates to CDS bases and strand-aware genomic blocks.
     map <- attr(model,'CDS_map')
     z[,`:=`(alt_cds_nt_start=3L*aa_start-2L,alt_cds_nt_end=3L*aa_end)]
     z[,genomic_blocks:=vapply(seq_len(.N),function(i) {
@@ -169,7 +224,12 @@ IR_nmers <- function(model) {
   }
 }
 
+###########################################################################
+#  Step 5: Load IR Candidates, Translate Models and Export Results --------
+###########################################################################
+
 run_IR_peptides <- function(args) {
+  # Resolve configured input and output paths -----------------------------
   if(!length(args)) {
     root <- Sys.getenv('OUTPUT_DIR','results');ir <- Sys.getenv('IR_OUTPUT_DIR',file.path(root,'IR'))
     args <- c(ir,Sys.getenv('IRFINDER_GTF_GZ'),Sys.getenv('IRFINDER_GENOME_FASTA'),
@@ -179,6 +239,8 @@ run_IR_peptides <- function(args) {
   ir <- args[1];gtf <- args[2];genome <- args[3];out <- args[4]
   paths <- c(file.path(ir,'IR_candidates.tsv'),file.path(ir,'IR_matrix.tsv'),file.path(ir,'IR_measurements.tsv'),gtf,genome,paste0(genome,'.fai'))
   if(!all(file.exists(paths))) stop('Missing IR table, GTF or indexed reference FASTA: ',paste(paths[!file.exists(paths)],collapse=', '))
+
+  # Validate IR event identities and sample support -----------------------
   e <- fread(paths[1]);m <- fread(paths[2]);meas <- fread(paths[3])
   if(!all(c('event_id','ENST') %chin% names(e)) || anyDuplicated(e$event_id) || anyDuplicated(m$event_id) ||
      !setequal(e$event_id,m$event_id)) stop('IR candidate/matrix identifiers disagree')
@@ -187,27 +249,33 @@ run_IR_peptides <- function(args) {
   if(anyNA(e[,.(event_id,ENST)])) stop('Missing IR event or transcript IDs')
   samples <- setdiff(names(m),'event_id')
   if(!length(samples) || any(!is.na(unlist(m[,..samples])) & !unlist(m[,..samples]) %in% c(0,1))) stop('Invalid IR binary matrix')
+  # Accept event/sample pairs from positive matrix cells only.
   support <- melt(m,id.vars='event_id',variable.name='sample',value.name='detected')[detected==1L]
   support[,sample:=as.character(sample)]
   if(any(!e$event_id %chin% support$event_id)) stop('Candidate has no passing sample')
+  # Verify each positive matrix entry against the Step 05e depth/coverage data.
   if(!all(c('event_id','sample','IR_depth_pct','IR_cov_pct','pass') %chin% names(meas))) stop('Missing IR measurement fields')
   qc <- meas[,.(event_id,sample,IR_depth=IR_depth_pct,IR_cov=IR_cov_pct,pass)]
   if(anyDuplicated(qc[,.(event_id,sample)])) stop('Duplicate IR measurements')
   support <- merge(support,qc,by=c('event_id','sample'),all.x=TRUE)
   if(anyNA(support[,.(IR_depth,IR_cov,pass)]) || any(!support$pass | support$IR_depth<=60 | support$IR_cov<=85))
     stop('IR matrix positives disagree with agreed sample filters')
+  # Parse the 0-based, half-open intron coordinates from each source ID.
   parts <- tstrsplit(e$event_id,':',fixed=TRUE)
   if(nrow(e) && length(parts)!=4L) stop('Invalid IR event ID')
   if(nrow(e)) e[,`:=`(Chr=ir_chr(parts[[1L]]),Start=as.integer(parts[[2L]]),End=as.integer(parts[[3L]]),Strand=parts[[4L]])]
   if(nrow(e) && (anyNA(e[,.(Chr,Start,End,Strand)]) || any(e$Start<0 | e$Start>=e$End) || any(!e$Strand %chin% c('+','-')))) stop('Invalid IR coordinates')
   dir.create(out,recursive=TRUE,showWarnings=FALSE)
   audit <- list();models <- list();peptides <- list();maps <- list()
+
+  # Load transcript models and indexed reference sequences ----------------
   if(nrow(e)) {
     ids <- unique(unlist(strsplit(e$ENST,';',fixed=TRUE)))
     a <- read_IR_annotation(gtf,ids);setindex(a,ENST)
     index <- scanFaIndex(FaFile(genome));aliases <- ir_chr(as.character(seqnames(index)))
     if(anyDuplicated(aliases)) stop('Ambiguous FASTA chromosome aliases')
     fa <- FaFile(genome);open(fa);on.exit(close(fa),add=TRUE)
+    # Cache strand-oriented FASTA sequences by their genomic interval.
     sequence_cache <- new.env(hash=TRUE,parent=emptyenv())
     get_sequence <- function(chr,start,end,strand) {
       key <- paste(chr,start,end,strand,sep=':')
@@ -233,6 +301,8 @@ run_IR_peptides <- function(args) {
       keys <- paste(regions$Chr,regions$start,regions$end,regions$Strand,sep=':')
       list2env(setNames(as.list(sequences),keys),envir=sequence_cache)
     }
+
+    # Predict each candidate transcript and collect translation QC --------
     for(i in seq_len(nrow(e))) {
       event <- e[i];message('IR ',i,'/',nrow(e),' ',event$event_id)
       requested <- unique(strsplit(event$ENST,';',fixed=TRUE)[[1L]])
@@ -242,6 +312,7 @@ run_IR_peptides <- function(args) {
         if(!length(found)) found <- tx
         for(id in found) {
           annotation <- a[ENST==id]
+          # Record supported model failures and stop on unexpected errors.
           result <- tryCatch({
             if(!nrow(annotation)) ir_fail('transcript_missing_in_annotation')
             build_IR_model(event,annotation,get_sequence)
@@ -249,6 +320,7 @@ run_IR_peptides <- function(args) {
             if(!inherits(err,'IR_model_error')) stop('IR model failed at ',event$event_id,' / ',id,': ',conditionMessage(err))
             list(reason=conditionMessage(err))
           })
+          # Collect valid protein models, peptide sequences and genomic maps.
           if(is.data.table(result)) {
             p <- IR_nmers(result);maps[[length(maps)+1L]] <- attr(result,'CDS_map')
             models[[length(models)+1L]] <- result;peptides[[length(peptides)+1L]] <- p
@@ -260,20 +332,25 @@ run_IR_peptides <- function(args) {
       }
     }
   }
+
+  # Assemble results and write sequence, peptide and audit files ----------
   # Typed empty outputs are valid and must not leave stale files from an older run.
   aa <- if(length(models)) unique(rbindlist(models)) else data.table(junc.id=character(),event_id=character(),event_type=character(),source_id=character(),symbol=character(),enst=character(),enst.model=character(),aa.change=character(),aa.seq.wt=character(),aa.seq.alt=character(),ln.wt=integer(),ln.alt=integer(),ln.diff=integer(),fs=character(),sc=character(),type=character())
   p <- if(length(peptides)) unique(rbindlist(peptides)) else copy(aa)[,`:=`(n_mer=character(),aa_start=integer(),aa_end=integer(),n_flank=character(),c_flank=character())]
   # DNA sequences live once per model in IR_AA.tsv, not once per peptide.
   dna_columns <- intersect(c('cds.seq.wt','cds.seq.alt'),names(p))
   if(length(dna_columns)) p[,(dna_columns):=NULL]
+  # Link predicted transcript models to their passing samples and IR measurements.
   support[,source_id:=event_id]
   associations <- merge(unique(aa[,.(junc.id,event_id,source_id,enst.model)]),
     support[,.(source_id,sample,IR_depth,IR_cov)],by='source_id',allow.cartesian=TRUE)
   cds_map <- if(length(maps)) unique(rbindlist(maps)) else data.table(event_id=character(),junc.id=character(),enst.model=character(),Chr=character(),Strand=character(),segment_type=character(),exon_idx=integer(),genomic_start=integer(),genomic_end=integer(),cds_start=integer(),cds_end=integer())
   log <- if(length(audit)) rbindlist(audit) else data.table(source_id=character(),enst.model=character(),status=character(),reason=character())
+  # Export model sequences, coordinates, peptide occurrences and validation status.
   for(item in list(c('IR_AA.tsv','aa'),c('IR_CDS_map.tsv','cds_map'),c('IR_nmers.tsv','p'),c('IR_sample_models.tsv','associations'),c('IR_translation_QC.tsv','log'))) fwrite(get(item[2]),file.path(out,item[1]),sep='\t',na='NA')
   seqs <- AAStringSet(aa$aa.seq.alt);names(seqs) <- paste(aa$event_id,aa$enst.model,sep='|')
   writeXStringSet(seqs,file.path(out,'IR_proteins.fa'))
+  # Record reference paths, analysis assumptions and input provenance.
   writeLines(c(paste('GTF:',normalizePath(gtf)),paste('FASTA:',normalizePath(genome)),
     'Sequence: reference genome; no sample variant inference. One retained intron per model.',
     'Frame: annotated CDS ATG to first stop. No three-frame or intron-only translation.',
@@ -286,4 +363,8 @@ run_IR_peptides <- function(args) {
   print(log[,.N,by=.(status,reason)]);cat(nrow(aa),'IR models;',nrow(p),'novel peptide occurrences;',nrow(associations),'passing sample-model associations.\n')
   invisible(list(aa=aa,peptides=p,associations=associations,qc=log))
 }
+###########################################################################
+#  Step 6: Execute Step 11d -----------------------------------------------
+###########################################################################
+
 if(sys.nframe()==0L) run_IR_peptides(commandArgs(TRUE))
