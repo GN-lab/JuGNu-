@@ -97,12 +97,21 @@ SCRIPT_PATH="${MASTER_SCRIPT_PATH}"
 
 prediction_checkpoint() {
   case "$1" in
-    12_*|13*|14*|15*|phase2_gate) printf '%s_%s_gtex_reads_v2' "$1" "${PREDICTION_RUN_TAG}" ;;
-    08_*|09_*|10*|11_aaseq_*|11c_*|phase1_gate) printf '%s_gtex_reads_v2' "$1" ;;
+    # The GTEx lookup is independent of the Step 07 sample minimum.
+    08_*) printf '%s_gtex_groups_v1' "$1" ;;
+    07_*|09_*|10*|11_aaseq_*|11c_*|phase1_gate) printf '%s_gtex_groups_v1_min%s' "$1" "$MIN_POSITIVE_SAMPLES" ;;
+    12_*|13*|14*|15*|phase2_gate) printf '%s_%s_gtex_groups_v1_min%s' "$1" "${PREDICTION_RUN_TAG}" "$MIN_POSITIVE_SAMPLES" ;;
     *) printf '%s' "$1" ;;
   esac
 }
-step_done() { [[ -f "${CHECKPOINT_DIR}/$(prediction_checkpoint "$1").done" ]]; }
+step_done() {
+  local marker="${CHECKPOINT_DIR}/$(prediction_checkpoint "$1").done"
+  [[ -f "$marker" ]] || return 1
+  # Changing the minimum and later restoring it must not reuse an older cohort table.
+  if [[ "$marker" == *_gtex_groups_v1_min*.done ]]; then
+    [[ -f "${STEP07_OUTPUT_DIR}/PSR_Table.tsv" && ! "${STEP07_OUTPUT_DIR}/PSR_Table.tsv" -nt "$marker" ]]
+  fi
+}
 
 ###############################################################################
 #  SELF-DISPATCH: this same file is what runs *inside* every SLURM step's
@@ -236,7 +245,7 @@ _v_phase() {
     fi
     check     "05e_extract_sj_nonannot_psr10" "${STEP05_OUTPUT_DIR:-SKIP}" 'SJ_PSR_NonAnnotated_Candidates_Protein_Coding\.tsv'
     check     "06_prep_overlap_table"               "${STEP06_OUTPUT_DIR:-SKIP}" 'SJ_Overlap_Table\.tsv'
-    check     "07_count_depth_freq_judge"           "${STEP07_OUTPUT_DIR:-SKIP}" 'PSR_Table\.tsv'
+    check     "07_count_depth_freq_judge"           "${STEP07_OUTPUT_DIR:-SKIP}" 'PSR_Table\.tsv' 1
     check     "08_overlap_table_gtex"               "${STEP08_OUTPUT_DIR:-SKIP}" 'GTEx_SJ_Overlap_Table\.tsv' 1
     check     "08_gtex_audit"                       "${STEP08_OUTPUT_DIR:-SKIP}" 'GTEx_Step08_Audit\.tsv'
     check     "09_count_depth_freq_judge_psr_gtex"  "${STEP09_OUTPUT_DIR:-SKIP}" 'PSR_Retained_Passed_GTEx\.tsv' 1
@@ -696,8 +705,8 @@ else echo "06_prep_overlap_table already done."; fi
 if ! step_done "07_count_depth_freq_judge"; then
   echo "[INFO] Step 07: Submitting with optimized memory allocation (8 CPUs, 128GB)..."
   BODY_07="Rscript \"${NEOJUNCTION_DIR}/07_count_depth_freq_judge.R\"
-bash \"${SCRIPT_PATH}\" __validate_step__ 07_count_depth_freq_judge \"${STEP07_OUTPUT_DIR:-SKIP}\" 'PSR_Table\.tsv' 2
-touch \"${CHECKPOINT_DIR}/07_count_depth_freq_judge.done\""
+bash \"${SCRIPT_PATH}\" __validate_step__ 07_count_depth_freq_judge \"${STEP07_OUTPUT_DIR:-SKIP}\" 'PSR_Table\.tsv' 1
+touch \"${CHECKPOINT_DIR}/$(prediction_checkpoint 07_count_depth_freq_judge).done\""
   SCRIPT_07=$(write_job_script "07_count_depth_freq_judge" "$BODY_07")
   JOB_07=$(submit_step --parsable --job-name="07_count_depth_freq_judge" \
     --partition="${CPU_PARTITION}" --cpus-per-task=8 --mem=128G --time=12:00:00 \

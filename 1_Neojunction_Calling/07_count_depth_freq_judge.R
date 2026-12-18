@@ -93,6 +93,16 @@ if (!length(selected_samples) || anyDuplicated(selected_samples) ||
 
 start.time <- proc.time()
 
+# Judge thresholds (defaults match the previously hardcoded 10 / 20 / 0.01)
+min_count <- as.numeric(Sys.getenv("MIN_READ_COUNT",  unset = "10"))
+min_depth <- as.numeric(Sys.getenv("MIN_TOTAL_READS", unset = "20"))
+min_freq  <- as.numeric(Sys.getenv("MIN_FREQUENCY",   unset = "0.01"))
+if (!is.finite(min_count) || !is.finite(min_depth) || !is.finite(min_freq)) {
+  stop("[ERROR] MIN_READ_COUNT / MIN_TOTAL_READS / MIN_FREQUENCY must be numeric")
+}
+cat("[CONFIG] judge: count >= ", min_count, ", depth >= ", min_depth,
+    ", freq >= ", min_freq, "\n", sep = "")
+
 # Set up parallel backend (adjust n_cores to your SLURM cpus-per-task)
 n_cores <- detectCores() - 1  # Leave one core free; adjust as needed
 registerDoParallel(cores = n_cores)
@@ -103,7 +113,8 @@ chunk_size <- ceiling(n_rows / n_cores)
 chunks <- split(1:n_rows, rep(1:n_cores, each = chunk_size, length.out = n_rows))
 
 # Parallel loop to compute res.i for each chunk
-res_list <- foreach(chunk = chunks, .combine = c, .packages = c("data.table", "tidyr")) %dopar% {
+res_list <- foreach(chunk = chunks, .combine = c, .packages = c("data.table", "tidyr"),
+                   .export = c("min_count", "min_depth", "min_freq")) %dopar% {
   local_res <- list()
   for (i in chunk) {
     JUNC.ID <- dataframe_overlap.table[i, junc.id]
@@ -118,7 +129,7 @@ res_list <- foreach(chunk = chunks, .combine = c, .packages = c("data.table", "t
                depth = count,
                freq  = round(count / depth, 4),
                freq  = ifelse(is.na(freq), 0, freq),
-               judge = ifelse(count >= 10 & depth >= 20 & freq >= 0.01, 1, 0),
+               judge = ifelse(count >= min_count & depth >= min_depth & freq >= min_freq, 1, 0),
                junc.id = JUNC.ID) %>%
         select(junc.id, case, count, depth, freq, judge)
     } else {
@@ -133,7 +144,7 @@ res_list <- foreach(chunk = chunks, .combine = c, .packages = c("data.table", "t
                depth   = count + count.o,
                freq    = round(count / depth, 4),
                freq    = ifelse(is.na(freq), 0, freq),
-               judge   = ifelse(count >= 10 & depth >= 20 & freq >= 0.01, 1, 0),
+               judge   = ifelse(count >= min_count & depth >= min_depth & freq >= min_freq, 1, 0),
                junc.id = JUNC.ID) %>%
         select(junc.id, case, count, depth, freq, judge)
     }
@@ -183,8 +194,16 @@ full_path_raw_judge <- file.path(directory_out, filename_raw_judge)
 fwrite(judge, full_path_raw_judge, sep = "\t", na = "NA", col.names = TRUE, quote = FALSE)
 
 ###########################################################################
-#  Step 2: Calculate Judgement and Filter out Junctions Based on PSR > 0.10
+#  Step 2: Filter Junctions by Cohort PSR and Positive Sample Count ----
 ###########################################################################
+
+# Require both cohort recurrence thresholds in the same group.
+min_psr <- as.numeric(Sys.getenv("MIN_SAMPLES_PCT", unset = "0.10"))
+min_positive <- as.numeric(Sys.getenv("MIN_POSITIVE_SAMPLES", unset = "2"))
+if (!is.finite(min_positive) || min_positive < 1 || min_positive != floor(min_positive)) {
+  stop("[ERROR] MIN_POSITIVE_SAMPLES must be a positive integer")
+}
+message("[CONFIG] Cohort PSR >= ", min_psr, " and positive samples >= ", min_positive)
 
 # --- ID normalization and mapping to judge columns ---
 # Judge columns can be altered by name repair (e.g., trailing dots); normalize both sides and map back to actual judge names
@@ -217,6 +236,7 @@ names(cases) <- c("all")
 # Depending on which project is being studied - simplified to one project for cohort
 list_project   <- list(cases)
 list_judge.all <- list(judge.all_cases = NULL)
+passing_ids <- character()
 
 # 2b. Calculate the positive sample rates for all of the disease subtypes
 for (h in 1:length(list_project)) {
@@ -239,8 +259,12 @@ for (h in 1:length(list_project)) {
     judge.i <- judge.i %>%
       mutate(total_positive = apply(select(., -junc.id), 1, sum, na.rm = TRUE)) %>%
       mutate(psr = ifelse(length(CASES) == 0 | total_positive == 0, 0,
-                          round(total_positive / length(CASES), 4))) %>%
-      select(junc.id, psr)
+                          round(total_positive / length(CASES), 4)))
+
+    # Keep all PSRs for the audit, including junctions below the sample minimum.
+    pass <- judge.i$total_positive >= min_positive & judge.i$psr >= min_psr
+    passing_ids <- base::union(passing_ids, judge.i$junc.id[pass])
+    judge.i <- judge.i %>% select(junc.id, psr)
     
     colnames(judge.i)[2] <- paste0(names(cases)[[i]], "_n", length(CASES))
     
@@ -255,7 +279,7 @@ for (h in 1:length(list_project)) {
 
 judge.all_cases <- list_judge.all[[1]] %>%
   mutate(max = apply(select(., -junc.id), 1, max)) %>%
-  filter(max >= as.numeric(Sys.getenv("MIN_SAMPLES_PCT", unset = "0.10")))
+  filter(junc.id %in% passing_ids)
 
 # This added variable contains all NJs regardless of PSR threshold
 judge.all_cases_allnjs <- list_judge.all[[1]]

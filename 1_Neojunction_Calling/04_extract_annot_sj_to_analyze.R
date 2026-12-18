@@ -62,12 +62,18 @@ if (all(grepl("^chr", dataframe_sj$chr)) && !any(grepl("^chr", dataframe_gtf$chr
 }
 
 # Efficient filtering using data.table non-equi join (replaces slow loop, same logic: SJ within GTF intervals)
+# In a data.table non-equi join the columns named in `on` come back holding i's
+# values, so int.start/int.end would be the GTF transcript's span, not the
+# junction's. Take the junction's own coordinates via x.int.start/x.int.end.
 filtered_sj <- dataframe_sj[dataframe_gtf, on = .(chr, strand, int.start > start, int.end < end), nomatch = 0,
-                            allow.cartesian = TRUE]  # Allow if multiple overlaps
+                            allow.cartesian = TRUE,
+                            .(chr, strand, int.start = x.int.start, int.end = x.int.end)]  # Allow if multiple overlaps
 
 # Generate junction ID and select columns
 filtered_sj[, junc.id := paste0("chr", chr, ":", strand, ":", (int.start - 1), "-", int.end)]
-dataframe_sj.retain <- filtered_sj[, .(junc.id, chr, strand, int.start, int.end)]
+# One row per annotated junction: the cartesian join repeats a junction once per
+# containing transcript, and Step 07 stops on duplicate junction/sample rows.
+dataframe_sj.retain <- unique(filtered_sj[, .(junc.id, chr, strand, int.start, int.end)])
 
 RUNTIME <- proc.time() - start.time
 print(RUNTIME)  # sec

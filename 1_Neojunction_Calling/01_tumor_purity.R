@@ -17,7 +17,7 @@ input_dir   <- Sys.getenv("INPUT_DIR", unset = file.path(base_dir, "0_Input_File
 output_dir  <- Sys.getenv("STEP01_OUTPUT_DIR", unset = file.path(base_dir, "1_Outputs"))
 samples_file <- Sys.getenv("SAMPLES_TXT", unset = file.path(input_dir, "samples.txt"))
 metadata_file <- Sys.getenv("METADATA_FILE", unset = file.path(input_dir, "mapped_sample_purity.txt"))
-thresh <- as.numeric(Sys.getenv("MIN_PURITY", unset = "0.60"))
+thresh <- as.numeric(Sys.getenv("MIN_PURITY", unset = "0.40"))
 
 # File checks
 if (!file.exists(samples_file)) stop("[ERROR] samples.txt not found: ", samples_file)

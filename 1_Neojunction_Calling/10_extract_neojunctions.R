@@ -31,11 +31,13 @@ directory_out.step10 <- Sys.getenv("STEP10_OUTPUT_DIR")
 print("Loading input files...")
 
 # Step 7 PSR Table
+# Keep junction IDs as text even when no junction meets the cohort minimum.
+id_class <- list(character = "junc.id")
 setwd(directory_out.step07)
 psr_files_cohort <- list.files(pattern = "^PSR_Table\\.tsv$")
 if (length(psr_files_cohort) == 0) stop("No PSR_Table_*.tsv found in STEP07_OUTPUT_DIR")
 latest_psr_cohort <- sort(psr_files_cohort)[length(psr_files_cohort)]
-dataframe_psr.cohort <- fread(latest_psr_cohort, na = c("", "NA"))
+dataframe_psr.cohort <- fread(latest_psr_cohort, na = c("", "NA"), colClasses = id_class)
 
 # Step 9 GTEx PSR Table
 setwd(directory_out.step09)
@@ -58,10 +60,10 @@ depth_file <- matching_matrix("Depth_Table_Retained_and_Passed_Junctions")
 freq_file <- matching_matrix("Freq_Table_Retained_and_Passed_Junctions")
 judge_file <- matching_matrix("Judgement_Table_Retained_and_Passed_Junctions")
 
-dataframe_count <- fread(count_file, na = c("", "NA"))
-dataframe_depth <- fread(depth_file, na = c("", "NA"))
-dataframe_freq  <- fread(freq_file,  na = c("", "NA"))
-dataframe_judge <- fread(judge_file, na = c("", "NA"))
+dataframe_count <- fread(count_file, na = c("", "NA"), colClasses = id_class)
+dataframe_depth <- fread(depth_file, na = c("", "NA"), colClasses = id_class)
+dataframe_freq  <- fread(freq_file,  na = c("", "NA"), colClasses = id_class)
+dataframe_judge <- fread(judge_file, na = c("", "NA"), colClasses = id_class)
 
 ###########################################################################
 #  Step 2: Filter for Neojunctions: PSR -----------------------------------
