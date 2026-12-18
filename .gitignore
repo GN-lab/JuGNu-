@@ -1,0 +1,12 @@
+/references/*
+!/references/README.md
+/tools/netMHCpan-4.2/
+/.mhcflurry-runtime/
+/.mhcflurry-runtime.lock
+
+# Cohort working folders: inputs and results stay off the repo.
+/KURA/
+/CR07/
+
+# macOS
+.DS_Store

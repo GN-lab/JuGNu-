@@ -1,0 +1,89 @@
+Local validation passed
+
+- Bash syntax for all active shell scripts.
+- R syntax for all 29 active R scripts.
+- Parsed definitions of 18 scientific helpers are identical to the source.
+- Step 11 empty-output filenames and headers.
+- Python syntax, including embedded Python in shell scripts.
+- Mocked SLURM submission: phase 1 only, phase 2 only, and both phases.
+- Job order, dependencies, generated script syntax, and renamed script paths.
+- Phase 2 refuses missing phase 1 results before submitting jobs.
+- Invalid flags and missing inputs fail before submission.
+- Checkpoint resume and IR-disabled dispatch.
+- Result paths containing spaces in mocked scheduling and validation.
+- Transcript/gene TPM preparation using small tabular input.
+- Step 10 outputs match the source numerically after filename/column renaming.
+- Actual R fixture execution of steps 13b, 14a, 14c, 15a, 15c and 15d.
+- ALT/WT inputs read from separate phase 1 folders; downstream tables and
+  final matrices written to their configured phase 2 locations.
+
+SLURM submission was mocked; no cluster jobs were launched.
+IRFinder, sequence reconstruction, NetMHCpan and MHCflurry prediction engines
+were not run end-to-end on cohort data during this update.
+
+Samplesheet/input automation validation passed
+
+- Cohort input/ and results/ directories with one shared reference directory.
+- TSV, CSV and plain sample-list parsing; original samplesheet preserved.
+- Purity present: MIN_PURITY applied by step 01.
+- Purity absent: all listed samples retained; missing purity remains NA.
+- Partly missing purity, duplicate IDs and missing samples rejected.
+- Transcript TPM column selection and gene TPM sums/means.
+- Read-only --check and check-before-submission launcher.
+- Missing BAM index rejected before Slurm submission.
+- Phase 1, phase 2, combined chains and IR-enabled retained-sample wiring.
+- Changed samplesheets cannot reuse completed checkpoints silently.
+- HLA extraction restricted to retained samples.
+- Plain GTEx GCT input works with the existing reader.
+- Re-ran step 10 comparison and R handoff fixtures for 13b/14a/14c/15a/15c/15d
+  after the Selected_Samples.tsv and cohort-folder changes.
+
+No real cluster jobs were launched; scheduler calls used a mock executable.
+
+Shared settings / cohort config refactor passed
+
+- Shared defaults and derived paths moved to settings.sh.
+- Master renamed to run_jugnu.sh; old root config.sh removed.
+- Simple KURA/config.sh and copyable examples/config.sh.
+- Launch from the cohort folder, explicit --cohort and external --config.
+- Relative paths resolve from the cohort config folder.
+- Slurm-staged execution and stale allocation variables.
+- Generated jobs export and reload their exact cohort config.
+- Switching configs does not reuse the previous cohort's RNA-seq/SJ/BAM/TPM paths.
+- Phase 1 / phase 2 / combined mocked chains, input preparation and optional purity.
+- Read-only check of all six actual KURA samples through the mounted filesystem.
+- Six KURA HLA result files exist at the cohort config path.
+
+No real Slurm jobs were submitted in these checks.
+
+Waiting master / combined logging validation passed
+
+- Every child submission uses sbatch --wait, including high-memory jobs and
+  phase gates. No custom scheduler polling loop was added.
+- A delayed mock child keeps the master alive and blocks the next submission.
+- Failed standard/high-memory jobs, a failed phase gate, cancellation and
+  submission rejection stop the master without submitting subsequent steps.
+- Phase 1, standalone phase 2, both phases and IR-enabled dispatch passed.
+- Main log includes preparation and each completed step's stdout/stderr;
+  preparation and individual step logs remain separate.
+- Checkpoint resume reports skipped steps without copying their old logs.
+- Preparation failure is logged and stops before child submissions.
+- Existing child resource and dependency arguments are unchanged.
+- Generated child scripts use their own Slurm CPU allocation for threading.
+- Bash/Python syntax and sample/TPM/purity preparation regression checks passed.
+
+Scheduler behavior was simulated with a local mock sbatch executable. No real
+cluster jobs or end-to-end biological prediction runs were launched. Master
+walltime must cover all queue waits and execution; the default remains five days.
+
+Master partition correction passed
+
+- Direct sbatch header uses master-worker, matching the installed
+  IMMUNOPEPTIDOMICS/master.sh controller partition.
+- The Bash launcher uses independent MASTER_PARTITION, default master-worker.
+- A custom MASTER_PARTITION override affects only the controller.
+- All CPU analysis submissions still use compute and GPU submissions use gpu.
+- Phase 1, phase 2, combined and IR-enabled mocked submission checks passed.
+
+Partition selection was checked using mocked submission arguments, not a live
+Slurm query. No real jobs were submitted.

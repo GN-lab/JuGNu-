@@ -240,26 +240,26 @@ build_sashimi <- function(sid, show_x=FALSE) {
   col <- ifelse(grp=="affected", "#B2182B", ifelse(grp=="unaffected","#2166AC","grey50"))
   d <- d %>% mutate(sample_group=factor(grp,levels=c("affected","unaffected","unassessed")))
   jfrac_sj <- filter(junc_frac, sample==sid)$junc_frac_sj
-
+  
   sc_max <- max(d$depth_s, na.rm=TRUE)
   if (!is.finite(sc_max)||sc_max==0) sc_max <- max(d$depth, na.rm=TRUE)
   if (!is.finite(sc_max)||sc_max==0) sc_max <- 1
-
+  
   # Build junction arcs ---------------------------------------------------
   # Select the target junction and up to seven local junctions by read count.
   arcs <- tibble()
   sj_win <- read_sj_file(sid, x_lo=x_lo, x_hi=x_hi)
-
+  
   if (!is.null(sj_win) && nrow(sj_win)>0) {
     sj_nj <- sj_win %>%
       filter(intron_start==sj_junc_start, intron_end==sj_junc_end, uniq_reads>0)
     sj_cj <- sj_win %>%
       filter(!(intron_start==sj_junc_start & intron_end==sj_junc_end), uniq_reads>0) %>%
       arrange(desc(uniq_reads)) %>% slice_head(n=7)
-
+    
     sj_plot <- bind_rows(sj_nj, sj_cj)
     max_cj_reads <- if (nrow(sj_cj)>0) max(sj_cj$uniq_reads) else 1L
-
+    
     if (nrow(sj_plot)>0) {
       arcs <- map_dfr(seq_len(nrow(sj_plot)), function(i) {
         row   <- sj_plot[i,]
@@ -275,7 +275,7 @@ build_sashimi <- function(sid, show_x=FALSE) {
       }) %>% filter(is.finite(y), y>=0)
     }
   }
-
+  
   # Draw the coverage track and highlight the candidate junction interval.
   p <- ggplot() +
     annotate("rect", xmin=JUNC_LEFT, xmax=JUNC_RIGHT,
@@ -283,7 +283,7 @@ build_sashimi <- function(sid, show_x=FALSE) {
     geom_area(data=d, aes(x=pos,y=depth_s,fill=sample_group),
               alpha=0.55, colour=NA, na.rm=TRUE, show.legend=TRUE) +
     geom_line(data=d, aes(x=pos,y=depth_s), colour=col, linewidth=0.35, na.rm=TRUE)
-
+  
   if (nrow(arcs)>0) {
     cj_a <- filter(arcs,!is_nj); nj_a <- filter(arcs,is_nj)
     if (nrow(cj_a)>0) {
@@ -306,7 +306,7 @@ build_sashimi <- function(sid, show_x=FALSE) {
                   size=2.8, colour=col, fontface="bold")
     }
   }
-
+  
   p +
     # Label every exon peak directly in the coverage panel.
     geom_label(data=sashimi_exons,

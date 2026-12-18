@@ -48,11 +48,17 @@ export IRFINDER_CLI_STYLE="${IRFINDER_CLI_STYLE:-auto}"
 # Optional STAR override. The default uses STAR from the IRFinder environment.
 # export IRFINDER_STAR_BIN="/path/to/STAR"
 
-# Phase 2 tools. Point at the NetMHCpan executable and an installed MHCflurry environment.
-# Prepare the MHCflurry presentation model files once under the account running the jobs.
+# Phase 2 tools. Point at the NetMHCpan executable and configure any MHCflurry overrides.
 export NETMHCPAN_BIN="${NETMHCPAN_BIN:-/path/to/your/project/netMHCpan-4.2/netMHCpan}"
 export NETMHCPAN_INSTALL_DIR="${NETMHCPAN_INSTALL_DIR:-$(dirname "${NETMHCPAN_BIN}")}"
-export MHCFLURRY_CONDA_ENV="${MHCFLURRY_CONDA_ENV:-mhcflurry-env}"
+# Leave the Conda override empty to use JuGNu's pinned MHCflurry runtime.
+export MHCFLURRY_CONDA_ENV="${MHCFLURRY_CONDA_ENV:-}"
+export MHCFLURRY_VENV="${MHCFLURRY_VENV:-${WORKDIR}/.mhcflurry-runtime}"
+# Use cpu by default. Set gpu on a cluster with a compatible CUDA device.
+export MHCFLURRY_DEVICE="${MHCFLURRY_DEVICE:-cpu}"
+
+# Shared model cache. Phase 2 downloads the compatible presentation bundle if needed.
+export MHCFLURRY_DATA_DIR="${MHCFLURRY_DATA_DIR:-${REFERENCE_DIR}/mhcflurry}"
 
 # Cluster module names. Use an empty value for a module supplied by your environment.
 export MAMBA_MODULE="${MAMBA_MODULE-Mamba/23.1.0-0}"
@@ -222,18 +228,22 @@ export AA_MODEL_CHECKPOINT="11_aaseq_prediction_with_WT_map_type_v3"
 export COMBINED_EVENTS_CHECKPOINT="10c_combine_NJ_IR_v1"
 
 # Thresholds (from JuGNu README)
-export MIN_PURITY=0.60  # Tumor purity threshold (Step 01)
+export MIN_PURITY=0.40  # Tumor purity threshold (Step 01)
 export MIN_TPM=10  # TPM expression threshold (Step 03)
 export MIN_READ_COUNT=10  # Minimum reads for junction filtering (Step 05)
 
 # Additional filters (customizable, based on JuGNu logic)
-export MIN_JUNC_OVERHANG=8  # Minimum junction overhang
-export MIN_INTRON_SIZE=20  # Minimum intron size
-export MAX_INTRON_SIZE=1000000  # Maximum intron size
 export MIN_TOTAL_READS=20  # Cohort-wide depth
 export MIN_FREQUENCY=0.01  # Minimum spliced frequency
 export MIN_SAMPLES_PCT=0.10  # Minimum samples percentage for "public" junctions
+export MIN_POSITIVE_SAMPLES="${MIN_POSITIVE_SAMPLES:-2}"  # Step 07: minimum positive samples in addition to PSR
 export MAX_GTEX_FREQUENCY=0.01  # Maximum GTEx frequency
+
+# GTEx per-sample support (Step 09): when a GTEx sample counts as positive
+# for a junction. Separate from the Step 05/07 cohort thresholds above.
+export GTEX_MIN_READ_COUNT=2  # Minimum reads in a GTEx sample
+export GTEX_MIN_TOTAL_READS=10  # Minimum candidate+comparator depth in a GTEx sample
+export GTEX_MIN_FREQUENCY=0.01  # Minimum spliced frequency in a GTEx sample
 
 # Script locations
 export NEOJUNCTION_DIR="${WORKDIR}/1_Neojunction_Calling"

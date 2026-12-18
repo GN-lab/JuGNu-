@@ -13,7 +13,7 @@
 #              wt_neoA_to_neoJ_map.tsv
 # Input (results): Count_Neojunctions.tsv
 #                  Selected_Samples.tsv
-#                  peptide_coordinate_map_XXmers.tsv
+#                  complete_list_all_mers.tsv (amino-acid coordinates)
 
 ###########################################################################
 #  Step 0: Packages and config
@@ -118,26 +118,19 @@ if(nrow(ir_candidates)) {
   fwrite(ir_hits,file.path(output_dir,"IR_immunogenic_peptides.tsv"),sep="\t",na="NA")
 }
 
-# Load coordinate maps
-coord_files <- file.path(Sys.getenv("STEP12_OUTPUT_DIR"), paste0(
-  "peptide_coordinate_map_", c("08","09","10","11"), "mers.tsv"))
-coord_files_exist <- coord_files[file.exists(coord_files)]
+# Load Step 12 peptide coordinates from the complete n-mer table.
+coord_file <- file.path(Sys.getenv("NMER_COMPLETE_DIR"), "complete_list_all_mers.tsv")
+coord_cols <- c("junc.id", "enst.model", "n_mer", "aa_start", "aa_end")
+coord_header <- if (file.exists(coord_file)) names(fread(coord_file, nrows = 0L)) else character()
+coord_map <- if (all(coord_cols %in% coord_header)) {
+  unique(fread(coord_file, select = coord_cols, na.strings = c("", "NA"))[
+    !startsWith(junc.id, "IR|") & !is.na(aa_start) & !is.na(aa_end)])
+} else data.table()
 
-if (length(coord_files_exist) == 0) {
-  warning("[WARN] No coordinate map files found -- skipping bed generation")
+if (nrow(coord_map) == 0L) {
+  warning("[WARN] No neojunction peptide coordinates in Step 12 output -- skipping bed generation")
 } else {
-  coord_map <- rbindlist(lapply(coord_files_exist, fread,
-                                na.strings = c("", "NA")),
-                         use.names = TRUE, fill = TRUE)
-
-  # Standardise column names
-  if ("ctex_up" %in% colnames(coord_map))
-    setnames(coord_map, "ctex_up", "n_flank")
-  if ("ctex_dn" %in% colnames(coord_map))
-    setnames(coord_map, "ctex_dn", "c_flank")
-  if ("n_mer" %in% colnames(coord_map))
-    setnames(coord_map, "n_mer", "peptide")
-
+  setnames(coord_map, "n_mer", "peptide")
   cat(sprintf("[INFO] Coordinate map: %d rows\n", nrow(coord_map)))
 
   make_bed <- function(candidates, label, outfile) {
@@ -147,38 +140,21 @@ if (length(coord_files_exist) == 0) {
       return(invisible(NULL))
     }
 
-    # Join on peptide + flanks if flanks present, otherwise peptide only.
-    # WT map from 15c does not carry flanks so we fall back to peptide only.
-    join_by <- intersect(c("peptide","n_flank","c_flank"), colnames(candidates))
-    if (length(join_by) == 0) join_by <- "peptide"
-    cat(sprintf("[INFO] %s bed: joining on: %s\n", label,
-                paste(join_by, collapse = "+")))
-
-    joined  <- merge(candidates, coord_map,
-                     by = join_by, all.x = TRUE,
-                     allow.cartesian = TRUE)
-    joined  <- joined[!is.na(enst.model)]
-
-    if (nrow(joined) == 0) {
-      # Try fallback: join on peptide only regardless
-      cat(sprintf("[INFO] %s bed: retrying with peptide-only join...\n", label))
-      joined <- merge(candidates[, .(peptide, allele)],
-                      coord_map, by = "peptide",
-                      all.x = TRUE, allow.cartesian = TRUE)
-      joined <- joined[!is.na(enst.model)]
-    }
+    joined <- merge(candidates, coord_map,
+                    by = c("junc.id", "enst.model", "peptide"),
+                    allow.cartesian = TRUE)
 
     if (nrow(joined) == 0) {
       warning(sprintf("[WARN] No coordinate matches for %s bed", label))
       return(invisible(NULL))
     }
 
-    # Collapse all HLA alleles per transcript + position + peptide
+    # Export zero-based, end-exclusive intervals and collapse alleles.
     bed <- joined[, .(
       HLA_ALLELES = paste(sort(unique(allele)), collapse = ",")
     ), by = .(
       ENST_ID  = enst.model,
-      AA_START = aa_start,
+      AA_START = aa_start - 1L,
       AA_END   = aa_end,
       PEPTIDE  = peptide
     )]

@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Title: "Step 8: SJ Overlap Table GTEx"
 # Gaurav Raichand | The Institute of Cancer Research
-# Match cohort junctions to the GTEx GCT and filter by normal-tissue prevalence.
+# Match cohort junctions to the GTEx GCT and assign groups for Step 09.
 
 suppressPackageStartupMessages(library(data.table))
 
@@ -54,7 +54,7 @@ dataframe_overlap.table <- data.table(junc.id = dataframe_sj.nonannot$junc.id,
                                      junc.id.overlap = junc.id.overlap)
 
 #--------------------
-# Steps 3–5: Read GTEx counts, filter and export
+# Steps 3–5: Read GTEx counts, group and export
 #--------------------
 
 # Stage the outputs together so a failed GCT read cannot publish a partial table.
@@ -70,12 +70,11 @@ tryCatch({
   support_file <- "GTEx_Junction_Support.tsv"
   support <- fread(file.path(stage, support_file), na.strings = "NA")
 
-  # Step 4: Remove candidates or their comparators above the prevalence cutoff.
+  # Step 4: Assign groups by exact candidate ID. Prevalence flags are for audit only.
+  # Group 1 has a GTEx row. Group 2 has no row and its normal-tissue PSR is unknown.
   common <- support[!is.na(read_prevalence) & read_prevalence > cutoff, junc.id]
   dataframe_overlap.table[, candidate_common := junc.id %chin% common]
   dataframe_overlap.table[, comparator_common := junc.id.overlap %chin% common]
-  retained <- dataframe_overlap.table[!candidate_common & !comparator_common,
-                                       .(junc.id, junc.id.overlap)]
   audit <- merge(dataframe_overlap.table,
                  support[, .(junc.id, gtex_id, gtex_status, gtex_samples,
                              samples_with_reads, read_prevalence)],
@@ -83,7 +82,9 @@ tryCatch({
   comparator <- match(audit$junc.id.overlap, support$junc.id)
   audit[, comparator_gtex_status := support$gtex_status[comparator]]
   audit[, comparator_read_prevalence := support$read_prevalence[comparator]]
-  audit[, retained_step08 := !candidate_common & !comparator_common]
+  audit[, gtex_group := ifelse(gtex_status == "observed", "group1_matched", "group2_unmatched")]
+  audit[, retained_step08 := TRUE]
+  retained <- audit[, .(junc.id, junc.id.overlap, gtex_group)]
 
   # Step 5: Export the overlap table, real read counts and match audit.
   fwrite(audit, file.path(stage, "GTEx_Step08_Audit.tsv"), sep = "\t", na = "NA")
@@ -95,8 +96,7 @@ tryCatch({
     }
   }
 
-  message("[GTEx] Step 08 retained ", nrow(retained), " / ", nrow(dataframe_overlap.table),
-          " unique candidates. Direct common matches: ", sum(audit$candidate_common),
-          "; common comparator matches: ", sum(audit$comparator_common),
-          "; candidate IDs absent from matrix: ", sum(audit$gtex_status == "not_in_matrix"))
+  message("[GTEx] Step 08 sent ", nrow(retained), " candidates to Step 09.",
+          " Group 1 (matched): ", sum(audit$gtex_group == "group1_matched"),
+          "; Group 2 (unmatched): ", sum(audit$gtex_group == "group2_unmatched"))
 }, finally = unlink(stage, recursive = TRUE))
